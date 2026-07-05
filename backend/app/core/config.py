@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import List, Optional
+
+from pydantic import AnyUrl, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    # Allow local dev via a `.env` file (docker-compose will still inject env vars).
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    DATABASE_URL: str = Field(..., description="SQLAlchemy database URL")
+    REDIS_URL: str = Field(..., description="Redis connection URL")
+
+    # JWT keys used for RS256
+    JWT_PRIVATE_KEY: str = Field(..., description="PEM encoded private key for signing")
+    JWT_PUBLIC_KEY: str = Field(..., description="PEM encoded public key for verifying")
+
+    # AI provider selection
+    AI_PROVIDER: str = Field("anthropic", description="anthropic|openai")
+    ANTHROPIC_API_KEY: Optional[str] = None
+    OPENAI_API_KEY: Optional[str] = None
+
+    # OAuth clients (Authlib)
+    GOOGLE_CLIENT_ID: Optional[str] = None
+    GOOGLE_CLIENT_SECRET: Optional[str] = None
+    MICROSOFT_CLIENT_ID: Optional[str] = None
+    MICROSOFT_CLIENT_SECRET: Optional[str] = None
+
+    # CORS
+    CORS_ORIGINS: str = Field("", description="Comma-separated list of allowed origins")
+
+    ENVIRONMENT: str = Field("development", description="development|production")
+
+    # Fernet key (32 url-safe base64-encoded bytes)
+    ENCRYPTION_KEY: str = Field(..., description="Fernet key for encrypting connector credentials")
+
+    # SMTP / FastMail (optional — emails skipped when not configured)
+    MAIL_SERVER: Optional[str] = None
+    MAIL_PORT: int = 587
+    MAIL_USERNAME: Optional[str] = None
+    MAIL_PASSWORD: Optional[str] = None
+    MAIL_FROM: Optional[str] = None
+    MAIL_FROM_NAME: Optional[str] = "CCaaS Analytics"
+    MAIL_STARTTLS: bool = True
+    MAIL_SSL_TLS: bool = False
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.MAIL_SERVER and self.MAIL_FROM)
+
+    @property
+    def cors_origins_list(self) -> List[str]:
+        raw = (self.CORS_ORIGINS or "").strip()
+        if not raw:
+            return []
+        return [o.strip() for o in raw.split(",") if o.strip()]
+
+    @property
+    def is_production(self) -> bool:
+        return (self.ENVIRONMENT or "").lower() == "production"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
+

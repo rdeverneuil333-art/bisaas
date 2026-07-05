@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.db.models import Interaction
+
+
+@pytest.mark.anyio
+async def test_metrics_summary_exact_values(client, seeded_tenant):
+    # Login as analyst.
+    res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": seeded_tenant["analyst_email"], "password": "TestPassword123!"},
+    )
+    assert res.status_code == 200
+    access_token = res.json()["access_token"]
+
+    res2 = await client.get(
+        "/api/v1/metrics/summary",
+        params={
+            "date_from": "2026-03-23T00:00:00+00:00",
+            "date_to": "2026-03-24T00:00:00+00:00",
+        },
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    assert res2.status_code == 200
+    data = res2.json()
+    kpis = data["kpis"]
+
+    assert float(kpis["total_interactions"]) == 5.0
+    assert float(kpis["abandon_rate"]) == 20.0
+    assert float(kpis["avg_handle_time"]) == 250.0
+    assert float(kpis["service_level"]) == 75.0
+    assert float(kpis["csat_avg"]) == 4.5
+    assert float(kpis["fcr_rate"]) == 50.0
+    assert float(kpis["avg_speed_of_answer"]) == 65.0
+    assert float(kpis["completed_count"]) == 4.0
+    assert float(kpis["transfer_rate"]) == 0.0
+    assert float(kpis["repeat_contact_rate"]) == 0.0
+
+
+@pytest.mark.anyio
+async def test_metrics_dispositions_distribution(client, seeded_tenant, test_db):
+    tenant_id = seeded_tenant["tenant_id"]
+    connector_id = seeded_tenant["connector_id"]
+    queue_id = seeded_tenant["queue_external_id"]
+    base = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+
+    disposition_counts = {
+        "Resolved": 5,
+        "Callback Scheduled": 3,
+        "Escalated": 2,
+    }
+    idx = 0
+    for name, count in disposition_counts.items():
+        for _ in range(count):
+            started = base + timedelta(minutes=idx)
+            test_db.add(
+                Interaction(
+                    tenant_id=tenant_id,
+                    connector_id=connector_id,
+                    external_id=f"disp-{idx}",
+                    platform="aircall",
+                    direction="inbound",
+                    channel="voice",
+                    agent_id="agent-disp",
+                    agent_name="Disp Agent",
+                    queue_id=queue_id,
+                    queue_name="Support",
+                    started_at=started,
+                    answered_at=started,
+                    ended_at=started + timedelta(minutes=4),
+                    duration_seconds=120,
+                    talk_time_seconds=100,
+                    hold_time_seconds=0,
+                    queue_time_seconds=10,
+                    wrap_time_seconds=0,
+                    ring_time_seconds=0,
+                    transfer_count=0,
+                    transferred=False,
+                    abandoned=False,
+                    voicemail=False,
+                    recording_url=None,
+                    tags=[],
+                    csat_score=4.0,
+                    nps_score=8,
+                    disposition_name=name,
+                    resolution_status=None,
+                    fcr=True,
+                    repeat_contact=False,
+                    raw_payload={},
+                )
+            )
+            idx += 1
+    await test_db.commit()
+
+    res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": seeded_tenant["analyst_email"], "password": "TestPassword123!"},
+    )
+    assert res.status_code == 200
+    token = res.json()["access_token"]
+
+    res2 = await client.get(
+        "/api/v1/metrics/dispositions",
+        params={
+            "date_from": "2026-04-01T00:00:00+00:00",
+            "date_to": "2026-04-02T00:00:00+00:00",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert res2.status_code == 200, res2.text
+    body = res2.json()
+    assert "items" in body
+    items = body["items"]
+    assert len(items) == 3
+    assert items[0]["disposition_name"] == "Resolved"
+    assert items[0]["count"] == 5
+    pct_sum = sum(float(i["pct"]) for i in items)
+    assert abs(pct_sum - 100.0) <= 0.2
+
