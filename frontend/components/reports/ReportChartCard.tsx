@@ -1,0 +1,100 @@
+"use client";
+
+import { useRef } from "react";
+import { Download } from "lucide-react";
+import { LineChart } from "@/components/charts/LineChart";
+import { BarChart } from "@/components/charts/BarChart";
+import { DonutChart } from "@/components/charts/DonutChart";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { Button } from "@/components/ui/Button";
+import { Card, CardHeader } from "@/components/ui/Card";
+import { downloadChartAsPng } from "@/lib/exportChart";
+import type { ChartConfig } from "@/types/reports";
+
+type Props = {
+  chartConfig: ChartConfig | null;
+  loading: boolean;
+  reportName?: string;
+};
+
+export function ReportChartCard({ chartConfig, loading, reportName = "report" }: Props) {
+  const chartRef = useRef<HTMLDivElement>(null);
+
+  if (loading) {
+    return (
+      <Card className="mb-4">
+        <Skeleton className="h-5 w-48" />
+        <Skeleton className="mt-2 h-4 w-64" />
+        <Skeleton className="mt-4 h-[280px] w-full" />
+      </Card>
+    );
+  }
+
+  if (!chartConfig || chartConfig.chart_type === "none") {
+    return null;
+  }
+
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const safeName = reportName.replace(/[^\w\-]+/g, "_");
+
+  const onDownload = () => {
+    if (!chartRef.current) return;
+    void downloadChartAsPng(chartRef.current, `${safeName}_chart_${dateStamp}.png`);
+  };
+
+  return (
+    <Card className="mb-4">
+      <CardHeader
+        title={chartConfig.title}
+        subtitle={chartConfig.subtitle}
+        action={
+          <Button variant="secondary" size="sm" onClick={onDownload} className="gap-1.5">
+            <Download className="h-3.5 w-3.5" />
+            Download
+          </Button>
+        }
+      />
+      <div ref={chartRef}>
+        {chartConfig.chart_type === "line" && (
+          <LineChart
+            title=""
+            data={chartConfig.data.map((d) => ({
+              timestamp: String(d.timestamp ?? ""),
+              value: Number(d.value),
+              series: d.series,
+            }))}
+            height={280}
+            showLegend={chartConfig.series_count > 1}
+            hideHeader
+          />
+        )}
+        {chartConfig.chart_type === "bar" && (
+          <BarChart
+            title=""
+            data={chartConfig.data.map((d) => ({
+              label: String(d.label ?? ""),
+              value: Number(d.value),
+              series: d.series,
+            }))}
+            height={280}
+            horizontal={chartConfig.data.length > 8}
+            hideHeader
+          />
+        )}
+        {chartConfig.chart_type === "donut" && (
+          <DonutChart
+            title=""
+            data={chartConfig.data.map((d, i) => ({
+              label: String(d.label ?? ""),
+              value: Number(d.value),
+              color: d.color ?? ["#1A3A6B", "#2563eb", "#3b82f6", "#60a5fa", "#93c5fd", "#cbd5e1"][i % 6],
+            }))}
+            height={240}
+            hideHeader
+            showPercentLabels
+          />
+        )}
+      </div>
+    </Card>
+  );
+}

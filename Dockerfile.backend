@@ -1,0 +1,36 @@
+FROM python:3.11-slim AS builder
+
+WORKDIR /wheels
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+
+COPY requirements.txt /wheels/requirements.txt
+
+# Build wheels to keep the final image smaller.
+RUN pip wheel --no-cache-dir --wheel-dir /wheels -r /wheels/requirements.txt
+
+
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+
+WORKDIR /app
+ENV PYTHONPATH=/app/backend
+
+RUN useradd --create-home --shell /bin/bash appuser
+
+COPY --from=builder /wheels /wheels
+COPY requirements.txt /wheels/requirements.txt
+
+RUN pip install --no-cache-dir --no-index --find-links=/wheels -r /wheels/requirements.txt \
+  && rm -rf /wheels
+
+COPY backend /app/backend
+COPY schema.sql /app/schema.sql
+
+# Healthcheck and readiness endpoints exist in app.main.
+EXPOSE 8000
+
+USER appuser
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+

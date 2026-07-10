@@ -1,0 +1,92 @@
+[
+  {
+    "template_id": "daily-operations",
+    "name": "Daily Operations Summary",
+    "description": "Core inbound volume, abandonment, speed of answer, and service level by day.",
+    "config": {
+      "metrics": ["total_interactions", "calls_offered", "calls_answered", "abandon_rate", "avg_speed_of_answer", "service_level"],
+      "group_by": "date"
+    }
+  },
+  {
+    "template_id": "agent-scorecard",
+    "name": "Agent Performance Scorecard",
+    "description": "Agent-level handle time, CSAT, FCR, and transfer rate for coaching.",
+    "config": {
+      "metrics": ["total_interactions", "avg_handle_time", "avg_talk_time", "csat_avg", "fcr_rate", "transfer_rate", "throughput_per_hour"],
+      "group_by": "agent"
+    }
+  },
+  {
+    "template_id": "queue-sla",
+    "name": "Queue SLA Compliance",
+    "description": "Queue-level offered volume, answer rate, abandon rate, and SLA performance.",
+    "config": {
+      "metrics": ["calls_offered", "calls_answered", "answer_rate", "abandon_rate", "service_level", "sla_compliance"],
+      "group_by": "queue"
+    }
+  },
+  {
+    "template_id": "disposition-analysis",
+    "name": "Disposition Analysis",
+    "description": "Disposition breakdown with interaction volume and FCR context.",
+    "config": {
+      "metrics": ["total_interactions", "fcr_rate", "avg_handle_time"],
+      "group_by": "disposition"
+    }
+  },
+  {
+    "template_id": "customer-experience",
+    "name": "Customer Experience Weekly",
+    "description": "Weekly CSAT, NPS, FCR, and survey response trends.",
+    "config": {
+      "metrics": ["csat_avg", "nps_avg", "fcr_rate", "survey_response_rate", "repeat_contact_rate"],
+      "group_by": "week"
+    }
+  },
+  {
+    "template_id": "outbound-campaign",
+    "name": "Outbound Campaign Performance",
+    "description": "Campaign dial volume, contact rates, conversions, and handle time.",
+    "config": {
+      "metrics": ["total_dials", "contacts_reached", "contact_rate", "conversion_rate", "right_party_contact_rate", "avg_outbound_handle_time"],
+      "group_by": "campaign"
+    }
+  },
+  {
+    "template_id": "team-performance",
+    "name": "Team Performance",
+    "description": "Team-level volume, AHT, abandon rate, and service level.",
+    "config": {
+      "metrics": ["total_interactions", "avg_handle_time", "abandon_rate", "service_level", "csat_avg"],
+      "group_by": "team"
+    }
+  },
+  {
+    "template_id": "executive-summary",
+    "name": "Executive Summary",
+    "description": "Single-period leadership snapshot across volume, SLA, CX, and efficiency.",
+    "config": {
+      "metrics": ["total_interactions", "abandon_rate", "avg_handle_time", "service_level", "csat_avg", "fcr_rate", "nps_avg", "throughput_per_hour"],
+      "group_by": null
+    }
+  },
+  {
+    "template_id": "hourly-intraday",
+    "name": "Hourly Intraday Pattern",
+    "description": "Hour-of-day volume and abandon patterns for staffing decisions.",
+    "config": {
+      "metrics": ["total_interactions", "calls_offered", "abandon_rate", "avg_speed_of_answer"],
+      "group_by": "hour"
+    }
+  },
+  {
+    "template_id": "channel-mix",
+    "name": "Channel Mix Report",
+    "description": "Interaction volume and quality metrics split by channel.",
+    "config": {
+      "metrics": ["total_interactions", "avg_handle_time", "abandon_rate", "csat_avg"],
+      "group_by": "channel"
+    }
+  }
+]

@@ -1,0 +1,27 @@
+# Environment and secrets
+.env
+.env.local
+frontend/.env.local
+*.pem
+
+# Dependencies and build output
+frontend/node_modules/
+frontend/.next/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# IDE and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log

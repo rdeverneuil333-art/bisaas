@@ -1,0 +1,167 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 248 250 252;
+    --foreground: 15 23 42;
+    --card: 255 255 255;
+    --card-foreground: 15 23 42;
+    --muted: 241 245 249;
+    --muted-foreground: 100 116 139;
+    --border: 226 232 240;
+    --ring: 26 58 107;
+    --radius: 0.875rem;
+  }
+
+  .dark {
+    --background: 10 20 40;
+    --foreground: 248 250 252;
+    --card: 15 31 58;
+    --card-foreground: 248 250 252;
+    --muted: 30 41 59;
+    --muted-foreground: 148 163 184;
+    --border: 51 65 85;
+    --ring: 142 184 255;
+  }
+
+  html {
+    @apply antialiased scroll-smooth;
+  }
+
+  body {
+    @apply bg-surface-muted text-slate-900 dark:bg-brand-950 dark:text-slate-100;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  ::selection {
+    @apply bg-brand-100 text-brand-900 dark:bg-brand-800 dark:text-white;
+  }
+
+  *:focus-visible {
+    @apply outline-none ring-2 ring-brand-500/40 ring-offset-2 ring-offset-white dark:ring-offset-brand-950;
+  }
+}
+
+@layer components {
+  .page-shell {
+    @apply min-h-full bg-mesh-light dark:bg-mesh-dark;
+  }
+
+  .card {
+    @apply rounded-2xl border border-slate-200/80 bg-white shadow-soft dark:border-slate-700/60 dark:bg-brand-900/40 dark:shadow-none;
+  }
+
+  .card-interactive {
+    @apply card transition-all duration-200 hover:border-slate-300 hover:shadow-card dark:hover:border-slate-600;
+  }
+
+  .card-padding {
+    @apply p-5 md:p-6;
+  }
+
+  .section-title {
+    @apply font-display text-lg font-semibold tracking-tight text-slate-900 dark:text-white;
+  }
+
+  .section-subtitle {
+    @apply text-sm text-slate-500 dark:text-slate-400;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition-all duration-200 disabled:pointer-events-none disabled:opacity-50;
+  }
+
+  .btn-primary {
+    @apply btn bg-brand-600 text-white shadow-sm hover:bg-brand-700 hover:shadow-md active:scale-[0.98];
+  }
+
+  .btn-secondary {
+    @apply btn border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-slate-300 hover:bg-slate-50 dark:border-slate-600 dark:bg-brand-900/60 dark:text-slate-200 dark:hover:bg-brand-800/60;
+  }
+
+  .btn-ghost {
+    @apply btn text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/80;
+  }
+
+  .btn-danger {
+    @apply btn bg-critical text-white hover:bg-critical-dark;
+  }
+
+  .input-field {
+    @apply w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm transition-colors placeholder:text-slate-400 focus:border-brand-400 focus:ring-2 focus:ring-brand-500/20 dark:border-slate-600 dark:bg-brand-900/50 dark:text-white dark:placeholder:text-slate-500;
+  }
+
+  .filter-pill {
+    @apply inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all duration-200;
+  }
+
+  .filter-pill-active {
+    @apply filter-pill border-brand-500/30 bg-brand-50 text-brand-700 shadow-sm dark:border-accent/30 dark:bg-brand-800/80 dark:text-accent-100;
+  }
+
+  .filter-pill-inactive {
+    @apply filter-pill border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-600 dark:bg-brand-900/40 dark:text-slate-300 dark:hover:bg-brand-800/50;
+  }
+
+  .nav-item {
+    @apply flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200;
+  }
+
+  .nav-item-active {
+    @apply nav-item bg-white/10 text-white shadow-sm ring-1 ring-white/10;
+  }
+
+  .nav-item-inactive {
+    @apply nav-item text-slate-400 hover:bg-white/5 hover:text-slate-200;
+  }
+
+  .badge {
+    @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium;
+  }
+
+  .badge-brand {
+    @apply badge bg-brand-100 text-brand-700 dark:bg-brand-800 dark:text-brand-100;
+  }
+
+  .badge-success {
+    @apply badge bg-good-light text-good-dark dark:bg-good-dark/30 dark:text-good-light;
+  }
+
+  .badge-warning {
+    @apply badge bg-warn-light text-warn-dark dark:bg-warn-dark/30 dark:text-warn-light;
+  }
+
+  .badge-critical {
+    @apply badge bg-critical-light text-critical-dark dark:bg-critical-dark/30 dark:text-critical-light;
+  }
+
+  .kpi-value {
+    @apply font-display text-3xl font-semibold tracking-tight text-slate-900 dark:text-white;
+  }
+
+  .table-header {
+    @apply bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-brand-900/60 dark:text-slate-400;
+  }
+
+  .table-row {
+    @apply border-b border-slate-100 transition-colors last:border-0 hover:bg-slate-50/80 dark:border-slate-700/50 dark:hover:bg-brand-800/30;
+  }
+}
+
+@layer utilities {
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(203 213 225) transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-slate-300 dark:bg-slate-600;
+  }
+}

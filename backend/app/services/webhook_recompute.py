@@ -1,0 +1,718 @@
+from __future__ import annotations
+
+from datetime import datetime, time, timezone
+import uuid
+from typing import Any, Dict, List
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import Integer, and_, delete, func, select, case, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.db.session import create_engine_from_settings, create_redis_from_settings
+from app.db.session import create_session_factory
+from app.db.models import Agent, Interaction, MetricsCache, Queue, Tenant
+from app.services.metrics_engine import MetricFilters, MetricsEngine
+from app.services.realtime_service import RealtimeService
+
+
+def _feed_row_from_interaction(row: Interaction) -> Dict[str, Any]:
+    in_progress = row.ended_at is None and not row.abandoned
+    duration = row.duration_seconds or 0
+    if in_progress and row.started_at is not None:
+        duration = max(
+            0,
+            int((datetime.now(timezone.utc) - row.started_at).total_seconds()),
+        )
+    return {
+        "interaction_id": str(row.interaction_id),
+        "agent_name": row.agent_name or "Unknown",
+        "queue_name": row.queue_name or row.queue_id or "—",
+        "channel": row.channel,
+        "duration_seconds": duration,
+        "abandoned": bool(row.abandoned),
+        "in_progress": in_progress,
+        "started_at": row.started_at.isoformat() if row.started_at else None,
+    }
+
+
+def _feed_row_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    abandoned = bool(payload.get("abandoned"))
+    in_progress = bool(payload.get("in_progress")) and not abandoned
+    return {
+        "interaction_id": str(payload.get("interaction_id", "")),
+        "agent_name": payload.get("agent_name") or "Unknown",
+        "queue_name": payload.get("queue_name") or payload.get("queue") or "—",
+        "channel": payload.get("channel") or "voice",
+        "duration_seconds": int(payload.get("duration_seconds") or 0),
+        "abandoned": abandoned,
+        "in_progress": in_progress,
+        "started_at": payload.get("started_at"),
+    }
+
+
+async def _tenant_day_bounds(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    now: datetime,
+) -> tuple[datetime, datetime]:
+    """Return UTC bounds for the current calendar day in the tenant's timezone."""
+    tenant = await session.get(Tenant, tenant_id)
+    tz_name = tenant.timezone if tenant and tenant.timezone else "UTC"
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = timezone.utc
+    local_now = now.astimezone(tz)
+    local_start = datetime.combine(local_now.date(), time.min, tzinfo=tz)
+    return local_start.astimezone(timezone.utc), now
+
+
+async def _count_available_agents(
+    db: AsyncSession,
+    tenant_id: uuid.UUID,
+    *,
+    agent_cap: int | None = None,
+) -> int:
+    agents_in_interaction_stmt = (
+        select(func.count(func.distinct(Interaction.agent_id)))
+        .select_from(Interaction)
+        .where(
+            Interaction.tenant_id == tenant_id,
+            Interaction.started_at >= func.now() - text("interval '2 minutes'"),
+            Interaction.ended_at.is_(None),
+            Interaction.abandoned.is_(False),
+        )
+    )
+    agents_in_interaction = int((await db.execute(agents_in_interaction_stmt)).scalar_one() or 0)
+
+    total_active_stmt = (
+        select(func.count())
+        .select_from(Agent)
+        .where(Agent.tenant_id == tenant_id, Agent.is_active.is_(True))
+    )
+    total_active = int((await db.execute(total_active_stmt)).scalar_one() or 0)
+    if agent_cap is not None:
+        total_active = min(total_active, agent_cap)
+
+    return max(0, total_active - agents_in_interaction)
+
+
+async def _load_tenant_realtime_settings(session: AsyncSession, tenant_id: uuid.UUID) -> dict[str, int | float]:
+    tenant = await session.get(Tenant, tenant_id)
+    raw = (tenant.settings or {}) if tenant else {}
+    return {
+        "short_abandon_threshold": int(raw.get("short_abandon_seconds") or 10),
+        "realtime_sla_seconds": int(raw.get("realtime_sla_seconds") or 20),
+        "realtime_sla_percent": float(raw.get("realtime_sla_percent") or 80.0),
+    }
+
+
+async def _build_agents_presence(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    *,
+    agent_cap: int | None,
+) -> List[Dict[str, Any]]:
+    agents_stmt = (
+        select(Agent.external_id, Agent.name, Agent.team_name)
+        .where(Agent.tenant_id == tenant_id, Agent.is_active.is_(True))
+        .order_by(Agent.name.asc())
+    )
+    agents = (await session.execute(agents_stmt)).all()
+    if agent_cap is not None:
+        agents = agents[: max(1, agent_cap)]
+
+    on_call_stmt = (
+        select(Interaction.agent_id)
+        .where(
+            Interaction.tenant_id == tenant_id,
+            Interaction.started_at >= func.now() - text("interval '5 minutes'"),
+            Interaction.ended_at.is_(None),
+            Interaction.abandoned.is_(False),
+            Interaction.agent_id.isnot(None),
+        )
+        .distinct()
+    )
+    on_call_ids = {row[0] for row in (await session.execute(on_call_stmt)).all() if row[0]}
+
+    dialect = session.bind.dialect.name
+    if dialect == "postgresql":
+        acw_end = Interaction.started_at + func.make_interval(
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            func.coalesce(Interaction.duration_seconds, 0) + func.coalesce(Interaction.wrap_time_seconds, 0),
+        )
+    else:
+        acw_end = Interaction.ended_at
+
+    acw_stmt = (
+        select(Interaction.agent_id)
+        .where(
+            Interaction.tenant_id == tenant_id,
+            Interaction.ended_at.isnot(None),
+            Interaction.ended_at >= func.now() - text("interval '3 minutes'"),
+            Interaction.wrap_time_seconds > 0,
+            acw_end >= func.now() - text("interval '1 minute'"),
+            Interaction.agent_id.isnot(None),
+        )
+        .distinct()
+    )
+    acw_ids = {row[0] for row in (await session.execute(acw_stmt)).all() if row[0]}
+
+    presence: List[Dict[str, Any]] = []
+    for external_id, name, team_name in agents:
+        if external_id in on_call_ids:
+            status = "on_call"
+        elif external_id in acw_ids:
+            status = "acw"
+        else:
+            status = "available"
+        presence.append(
+            {
+                "agent_id": external_id,
+                "name": name or external_id,
+                "team_name": team_name or "—",
+                "status": status,
+            }
+        )
+    return presence
+
+
+async def _build_team_queue_breakdown(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    date_from: datetime,
+    date_to: datetime,
+) -> List[Dict[str, Any]]:
+    queued_cond = and_(Interaction.ended_at.is_(None), Interaction.abandoned.is_(False))
+    bridged_cond = and_(
+        Interaction.ended_at.is_(None),
+        Interaction.abandoned.is_(False),
+        Interaction.answered_at.isnot(None),
+    )
+    team_expr = func.coalesce(Interaction.team_name, "Unassigned")
+    stmt = (
+        select(
+            team_expr.label("team_name"),
+            func.sum(case((queued_cond, 1), else_=0)).label("queued"),
+            func.sum(case((bridged_cond, 1), else_=0)).label("bridged"),
+        )
+        .where(
+            Interaction.tenant_id == tenant_id,
+            Interaction.started_at >= date_from,
+            Interaction.started_at < date_to,
+            Interaction.direction == "inbound",
+        )
+        .group_by(team_expr)
+        .order_by(team_expr)
+    )
+    rows = (await session.execute(stmt)).mappings().all()
+    return [
+        {
+            "team_name": str(r["team_name"]),
+            "queued": int(r["queued"] or 0),
+            "bridged": int(r["bridged"] or 0),
+        }
+        for r in rows
+        if int(r["queued"] or 0) > 0 or int(r["bridged"] or 0) > 0
+    ]
+
+
+async def _build_hourly_volume(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    date_from: datetime,
+    date_to: datetime,
+    tz_name: str,
+) -> List[Dict[str, Any]]:
+    dialect = session.bind.dialect.name
+    if dialect == "postgresql":
+        hour_expr = func.extract("hour", func.timezone(tz_name, Interaction.started_at)).label("hour")
+    else:
+        hour_expr = func.cast(func.strftime("%H", Interaction.started_at), Integer).label("hour")
+
+    stmt = (
+        select(hour_expr, func.count().label("count"))
+        .where(
+            Interaction.tenant_id == tenant_id,
+            Interaction.started_at >= date_from,
+            Interaction.started_at < date_to,
+        )
+        .group_by(hour_expr)
+        .order_by(hour_expr)
+    )
+    rows = (await session.execute(stmt)).all()
+    by_hour = {int(h): int(c) for h, c in rows if h is not None}
+    return [{"hour": h, "label": f"{h:02d}:00", "count": by_hour.get(h, 0)} for h in range(24)]
+
+
+async def _build_hours_breakdown(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    date_from: datetime,
+    date_to: datetime,
+    tz_name: str,
+    business_start: int,
+    business_end: int,
+) -> Dict[str, Any]:
+    stmt = select(Interaction.started_at).where(
+        Interaction.tenant_id == tenant_id,
+        Interaction.started_at >= date_from,
+        Interaction.started_at < date_to,
+    )
+    timestamps = (await session.execute(stmt)).scalars().all()
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = timezone.utc
+
+    business = 0
+    outside = 0
+    weekend = 0
+    for ts in timestamps:
+        if ts is None:
+            continue
+        local = ts.astimezone(tz)
+        if local.weekday() >= 5:
+            weekend += 1
+        elif business_start <= local.hour < business_end:
+            business += 1
+        else:
+            outside += 1
+    total = business + outside + weekend or 1
+    return {
+        "business_hours": business,
+        "outside_hours": outside,
+        "weekend": weekend,
+        "business_hours_pct": round(business / total * 100, 1),
+        "outside_hours_pct": round(outside / total * 100, 1),
+        "weekend_pct": round(weekend / total * 100, 1),
+        "business_hours_start": business_start,
+        "business_hours_end": business_end,
+    }
+
+
+async def _build_sla_bands(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    date_from: datetime,
+    date_to: datetime,
+    sla_seconds: int,
+    sla_percent: float,
+    calls_offered: int,
+    short_abandoned: int,
+) -> Dict[str, Any]:
+    borderline_cap = sla_seconds + max(10, int(sla_seconds * 0.5))
+    met_cond = and_(
+        Interaction.answered_at.isnot(None),
+        Interaction.queue_time_seconds <= sla_seconds,
+    )
+    borderline_cond = and_(
+        Interaction.answered_at.isnot(None),
+        Interaction.queue_time_seconds > sla_seconds,
+        Interaction.queue_time_seconds <= borderline_cap,
+    )
+    missed_cond = and_(
+        Interaction.answered_at.isnot(None),
+        Interaction.queue_time_seconds > borderline_cap,
+    )
+    base = (
+        Interaction.tenant_id == tenant_id,
+        Interaction.started_at >= date_from,
+        Interaction.started_at < date_to,
+    )
+    agg = (
+        await session.execute(
+            select(
+                func.sum(case((met_cond, 1), else_=0)).label("met"),
+                func.sum(case((borderline_cond, 1), else_=0)).label("borderline"),
+                func.sum(case((missed_cond, 1), else_=0)).label("missed"),
+            ).where(*base)
+        )
+    ).mappings().one()
+
+    met = int(agg["met"] or 0)
+    borderline = int(agg["borderline"] or 0)
+    missed = int(agg["missed"] or 0)
+    eligible = max(calls_offered - short_abandoned, 0)
+    denom = eligible if eligible > 0 else max(met + borderline + missed, 1)
+
+    def band(count: int) -> Dict[str, Any]:
+        return {"count": count, "percent": round(count / denom * 100, 1)}
+
+    return {
+        "met": band(met),
+        "borderline": band(borderline),
+        "missed": band(missed),
+        "target_seconds": sla_seconds,
+        "target_percent": sla_percent,
+        "borderline_cap_seconds": borderline_cap,
+    }
+
+
+async def _build_live_snapshot(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    date_from: datetime,
+    date_to: datetime,
+) -> Dict[str, Any]:
+    metrics_engine = MetricsEngine(session)
+    filters = MetricFilters(date_from=date_from, date_to=date_to)
+
+    total_today = await metrics_engine.compute("total_interactions", tenant_id, filters)
+    abandon_rate_today = await metrics_engine.compute("abandon_rate", tenant_id, filters)
+    avg_handle_time_today = await metrics_engine.compute("avg_handle_time", tenant_id, filters)
+    sla_today = await metrics_engine.compute("service_level", tenant_id, filters)
+
+    active_stmt = (
+        select(func.count())
+        .select_from(Interaction)
+        .where(
+            Interaction.tenant_id == tenant_id,
+            Interaction.started_at >= date_from,
+            Interaction.started_at < date_to,
+            Interaction.ended_at.is_(None),
+        )
+    )
+    active_now = float((await session.execute(active_stmt)).scalar_one() or 0)
+
+    queue_join = and_(
+        Queue.tenant_id == Interaction.tenant_id,
+        Queue.connector_id == Interaction.connector_id,
+        Queue.external_id == Interaction.queue_id,
+    )
+
+    dialect = session.bind.dialect.name
+    if dialect == "sqlite":
+        longest_wait_expr = func.max(
+            case(
+                (Interaction.ended_at.is_(None), Interaction.queue_time_seconds),
+                else_=0,
+            )
+        ).label("longest_wait")
+    else:
+        longest_wait_expr = func.max(
+            case(
+                (
+                    Interaction.ended_at.is_(None),
+                    func.extract("epoch", func.now() - Interaction.started_at),
+                ),
+                else_=0,
+            )
+        ).label("longest_wait")
+
+    queue_stmt = (
+        select(
+            Interaction.queue_id.label("queue_id"),
+            func.max(Interaction.queue_name).label("queue_name"),
+            func.sum(
+                case(
+                    (
+                        and_(Interaction.ended_at.is_(None), Interaction.abandoned.is_(False)),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ).label("waiting"),
+            longest_wait_expr,
+            (
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                Interaction.answered_at.isnot(None),
+                                Interaction.queue_time_seconds.isnot(None),
+                                Interaction.queue_time_seconds <= Queue.sla_target_seconds,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                )
+                * 100.0
+                / func.nullif(
+                    func.sum(case((Interaction.answered_at.isnot(None), 1), else_=0)),
+                    0,
+                )
+            ).label("sla_pct"),
+            func.count(func.distinct(Interaction.agent_id)).label("agents_on_call"),
+        )
+        .select_from(Interaction)
+        .outerjoin(Queue, queue_join)
+        .where(
+            Interaction.tenant_id == tenant_id,
+            Interaction.started_at >= date_from,
+            Interaction.started_at < date_to,
+            Interaction.queue_id.isnot(None),
+        )
+        .group_by(Interaction.queue_id)
+    )
+    queue_rows = (await session.execute(queue_stmt)).mappings().all()
+    queues: List[Dict[str, Any]] = []
+    for q in queue_rows:
+        if q["queue_id"] is None:
+            continue
+        queues.append(
+            {
+                "queue_id": str(q["queue_id"]),
+                "queue_name": q["queue_name"] or str(q["queue_id"]),
+                "waiting": int(q["waiting"] or 0),
+                "longest_wait": int(q["longest_wait"] or 0),
+                "sla_pct": round(float(q["sla_pct"] or 0), 1),
+                "agents_on_call": int(q["agents_on_call"] or 0),
+            }
+        )
+
+    feed_stmt = (
+        select(Interaction)
+        .where(
+            Interaction.tenant_id == tenant_id,
+            Interaction.started_at >= date_from,
+            Interaction.started_at < date_to,
+        )
+        .order_by(Interaction.started_at.desc())
+        .limit(20)
+    )
+    feed_rows = (await session.execute(feed_stmt)).scalars().all()
+    feed = [_feed_row_from_interaction(r) for r in feed_rows]
+
+    agent_cap: int | None = None
+    try:
+        from app.services.simulation_engine import SimulationEngine
+
+        sim = SimulationEngine.get(tenant_id)
+        if sim is not None:
+            agent_cap = sim.config.active_agents_override
+    except Exception:
+        agent_cap = None
+
+    agents_available = await _count_available_agents(session, tenant_id, agent_cap=agent_cap)
+
+    rt_settings = await _load_tenant_realtime_settings(session, tenant_id)
+    short_abandon_threshold = int(rt_settings["short_abandon_threshold"])
+    realtime_sla_seconds = int(rt_settings["realtime_sla_seconds"])
+    realtime_sla_percent = float(rt_settings["realtime_sla_percent"])
+
+    today_filters = (
+        Interaction.tenant_id == tenant_id,
+        Interaction.started_at >= date_from,
+        Interaction.started_at < date_to,
+    )
+
+    short_abandon_cond = and_(
+        Interaction.abandoned.is_(True),
+        Interaction.queue_time_seconds <= short_abandon_threshold,
+    )
+    true_abandon_cond = and_(
+        Interaction.abandoned.is_(True),
+        Interaction.queue_time_seconds > short_abandon_threshold,
+    )
+    sla_answered_cond = and_(
+        Interaction.answered_at.isnot(None),
+        Interaction.queue_time_seconds <= realtime_sla_seconds,
+    )
+
+    agg_stmt = select(
+        func.count().label("calls_offered"),
+        func.sum(case((Interaction.answered_at.isnot(None), 1), else_=0)).label("calls_answered"),
+        func.sum(case((short_abandon_cond, 1), else_=0)).label("short_abandoned"),
+        func.sum(case((true_abandon_cond, 1), else_=0)).label("true_abandoned"),
+        func.avg(
+            case(
+                (Interaction.answered_at.isnot(None), Interaction.queue_time_seconds),
+                else_=None,
+            )
+        ).label("avg_speed_of_answer"),
+        func.max(case((true_abandon_cond, Interaction.queue_time_seconds), else_=None)).label("max_abandon_wait"),
+        func.sum(case((sla_answered_cond, 1), else_=0)).label("sla_calls_answered"),
+    ).where(*today_filters)
+    agg = (await session.execute(agg_stmt)).mappings().one()
+
+    calls_offered = int(agg["calls_offered"] or 0)
+    calls_answered = int(agg["calls_answered"] or 0)
+    short_abandoned = int(agg["short_abandoned"] or 0)
+    true_abandoned = int(agg["true_abandoned"] or 0)
+    sla_calls_answered = int(agg["sla_calls_answered"] or 0)
+
+    sla_denominator = calls_offered - short_abandoned
+    if sla_denominator > 0:
+        service_level_realtime = round(sla_calls_answered / sla_denominator * 100.0, 1)
+    else:
+        service_level_realtime = 0.0
+
+    true_abandon_denominator = calls_offered - short_abandoned
+    if true_abandon_denominator > 0:
+        true_abandon_rate = round(true_abandoned / true_abandon_denominator * 100.0, 1)
+    else:
+        true_abandon_rate = 0.0
+
+    avg_speed_raw = agg["avg_speed_of_answer"]
+    avg_speed_of_answer = round(float(avg_speed_raw)) if avg_speed_raw is not None else 0
+
+    max_abandon_raw = agg["max_abandon_wait"]
+    max_abandon_wait: int | None = int(max_abandon_raw) if max_abandon_raw is not None and true_abandoned > 0 else None
+
+    agents_occupied_stmt = (
+        select(func.count(func.distinct(Interaction.agent_id)))
+        .select_from(Interaction)
+        .where(
+            Interaction.tenant_id == tenant_id,
+            Interaction.started_at >= func.now() - text("interval '5 minutes'"),
+            Interaction.ended_at.is_(None),
+            Interaction.abandoned.is_(False),
+        )
+    )
+    agents_occupied_approx = int((await session.execute(agents_occupied_stmt)).scalar_one() or 0)
+
+    total_wrap_secs = (
+        func.coalesce(Interaction.duration_seconds, 0) + func.coalesce(Interaction.wrap_time_seconds, 0)
+    )
+    if dialect == "postgresql":
+        acw_window_end = Interaction.started_at + func.make_interval(0, 0, 0, 0, 0, 0, total_wrap_secs)
+    else:
+        acw_window_end = Interaction.ended_at
+
+    agents_in_acw_stmt = (
+        select(func.count(func.distinct(Interaction.agent_id)))
+        .select_from(Interaction)
+        .where(
+            Interaction.tenant_id == tenant_id,
+            Interaction.ended_at.isnot(None),
+            Interaction.ended_at >= func.now() - text("interval '3 minutes'"),
+            Interaction.wrap_time_seconds > 0,
+            acw_window_end >= func.now() - text("interval '1 minute'"),
+        )
+    )
+    agents_in_acw_approx = int((await session.execute(agents_in_acw_stmt)).scalar_one() or 0)
+
+    tenant_row = await session.get(Tenant, tenant_id)
+    tz_name = tenant_row.timezone if tenant_row and tenant_row.timezone else "UTC"
+    tenant_settings = (tenant_row.settings or {}) if tenant_row else {}
+    business_start = int(tenant_settings.get("business_hours_start") or 8)
+    business_end = int(tenant_settings.get("business_hours_end") or 18)
+
+    queued_now = sum(int(q["waiting"]) for q in queues)
+
+    agents_presence = await _build_agents_presence(
+        session, tenant_id, agent_cap=agent_cap
+    )
+    team_queue_breakdown = await _build_team_queue_breakdown(
+        session, tenant_id, date_from, date_to
+    )
+    hourly_volume = await _build_hourly_volume(session, tenant_id, date_from, date_to, tz_name)
+    hours_breakdown = await _build_hours_breakdown(
+        session, tenant_id, date_from, date_to, tz_name, business_start, business_end
+    )
+    sla_bands = await _build_sla_bands(
+        session,
+        tenant_id,
+        date_from,
+        date_to,
+        realtime_sla_seconds,
+        realtime_sla_percent,
+        calls_offered,
+        short_abandoned,
+    )
+
+    return {
+        "kpis": {
+            "total_today": float(total_today),
+            "active_now": active_now,
+            "abandon_rate_today": float(abandon_rate_today),
+            "avg_handle_time_today": float(avg_handle_time_today),
+            "sla_today": float(sla_today),
+            "agents_available": float(agents_available),
+            "calls_offered": float(calls_offered),
+            "calls_answered": float(calls_answered),
+            "short_abandoned": float(short_abandoned),
+            "true_abandoned": float(true_abandoned),
+            "true_abandon_rate": float(true_abandon_rate),
+            "avg_speed_of_answer": float(avg_speed_of_answer),
+            "max_abandon_wait": max_abandon_wait,
+            "service_level_realtime": float(service_level_realtime),
+            "agents_occupied_approx": float(agents_occupied_approx),
+            "agents_in_acw_approx": float(agents_in_acw_approx),
+            "realtime_sla_seconds": realtime_sla_seconds,
+            "realtime_sla_percent": realtime_sla_percent,
+            "short_abandon_threshold": short_abandon_threshold,
+            "queued_now": float(queued_now),
+            "agents_enabled": float(len(agents_presence)),
+        },
+        "queues": queues,
+        "feed": feed,
+        "agents_presence": agents_presence,
+        "team_queue_breakdown": team_queue_breakdown,
+        "hourly_volume": hourly_volume,
+        "hours_breakdown": hours_breakdown,
+        "sla_bands": sla_bands,
+        "snapshot_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+async def recompute_tenant_live(tenant_id: uuid.UUID, *, new_interaction: Dict[str, Any] | None = None) -> None:
+    settings = get_settings()
+    engine = create_engine_from_settings(settings)
+    session_factory = create_session_factory(engine)
+    redis = await create_redis_from_settings(settings)
+    realtime = RealtimeService(redis)
+
+    try:
+        now = datetime.now(timezone.utc)
+
+        async with session_factory() as session:
+            date_from, date_to = await _tenant_day_bounds(session, tenant_id, now)
+            await session.execute(delete(MetricsCache).where(MetricsCache.tenant_id == tenant_id))
+            await session.commit()
+
+            snapshot_payload = await _build_live_snapshot(session, tenant_id, date_from, date_to)
+
+            await realtime.set_live_snapshot(tenant_id, snapshot_payload, ttl_seconds=300)
+            await realtime.publish_update(tenant_id, event_type="snapshot", payload=snapshot_payload)
+            await realtime.publish_update(
+                tenant_id, event_type="kpi_update", payload={"kpis": snapshot_payload["kpis"]}
+            )
+            if new_interaction is not None:
+                await realtime.publish_update(
+                    tenant_id, event_type="new_interaction", payload=new_interaction
+                )
+    finally:
+        await redis.close()
+
+
+async def reset_tenant_live_data(tenant_id: uuid.UUID) -> int:
+    """Delete today's interactions for the tenant and publish a zeroed live snapshot."""
+    settings = get_settings()
+    engine = create_engine_from_settings(settings)
+    session_factory = create_session_factory(engine)
+    redis = await create_redis_from_settings(settings)
+    realtime = RealtimeService(redis)
+
+    try:
+        now = datetime.now(timezone.utc)
+        async with session_factory() as session:
+            date_from, date_to = await _tenant_day_bounds(session, tenant_id, now)
+            result = await session.execute(
+                delete(Interaction).where(
+                    Interaction.tenant_id == tenant_id,
+                    Interaction.started_at >= date_from,
+                    Interaction.started_at < date_to,
+                )
+            )
+            deleted = int(result.rowcount or 0)
+            await session.execute(delete(MetricsCache).where(MetricsCache.tenant_id == tenant_id))
+            await session.commit()
+
+            snapshot_payload = await _build_live_snapshot(session, tenant_id, date_from, date_to)
+            await realtime.set_live_snapshot(tenant_id, snapshot_payload, ttl_seconds=300)
+            await realtime.publish_update(tenant_id, event_type="snapshot", payload=snapshot_payload)
+            await realtime.publish_update(
+                tenant_id, event_type="kpi_update", payload={"kpis": snapshot_payload["kpis"]}
+            )
+        return deleted
+    finally:
+        await redis.close()

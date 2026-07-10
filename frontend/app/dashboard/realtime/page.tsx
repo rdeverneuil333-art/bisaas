@@ -1,0 +1,566 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import toast from "react-hot-toast";
+import { LiveOpsHeader } from "@/components/realtime/LiveOpsHeader";
+import { LiveOpsSection } from "@/components/realtime/LiveOpsSection";
+import { SlaAchievementBanner } from "@/components/realtime/SlaAchievementBanner";
+import { AgentPresenceTable } from "@/components/realtime/AgentPresenceTable";
+import { LiveCallActivityPanel } from "@/components/realtime/LiveCallActivityPanel";
+import { TeamQueueStackedChart } from "@/components/realtime/TeamQueueStackedChart";
+import { HourlyVolumeChart } from "@/components/realtime/HourlyVolumeChart";
+import { HoursBreakdownPanel } from "@/components/realtime/HoursBreakdownPanel";
+import { MetricThresholdPanel } from "@/components/realtime/MetricThresholdPanel";
+import { X } from "lucide-react";
+import { useRealtimeDashboard } from "@/hooks/useRealtimeDashboard";
+import { useRealtimeMetricAlerts } from "@/hooks/useRealtimeMetricAlerts";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
+import { useRealtimeStore } from "@/stores/realtimeStore";
+import { useUiStore } from "@/stores/uiStore";
+import { useAuthStore } from "@/stores/authStore";
+import {
+  LiveMetricTile,
+} from "@/components/realtime/LiveMetricTile";
+import type { MetricDisplayFormat } from "@/components/realtime/AnimatedMetricValue";
+import { LiveMetricGrid, reorderKeys } from "@/components/realtime/LiveMetricGrid";
+import {
+  RealtimeSlaSettingsForm,
+  type RealtimeSlaSettings,
+} from "@/components/realtime/RealtimeSlaSettingsForm";
+import { apiClient } from "@/services/apiClient";
+import { cn } from "@/lib/utils";
+import { mapKpisToLiveMetrics, type SnapshotKpis } from "@/lib/realtimeKpis";
+import type { HoursBreakdown, SlaBands } from "@/stores/realtimeStore";
+import {
+  normalizeThresholdConfig,
+  thresholdStorageKey,
+  tierValueClass,
+  type MetricThresholdConfig,
+} from "@/lib/realtimeMetricAlerts";
+
+const VISIBILITY_KEY = "ccpulse_live_metric_visibility";
+const ORDER_KEY = "ccpulse_live_metric_order";
+
+const AGENT_TOOLTIP =
+  "Approximated from recent interaction data. Accurate agent state requires a live CCaaS connector.";
+
+type MetricDef = {
+  key: string;
+  label: string;
+  group: string;
+};
+
+const METRIC_DEFINITIONS: MetricDef[] = [
+  { key: "calls_offered", label: "Calls Offered", group: "Volume" },
+  { key: "calls_answered", label: "Calls Answered", group: "Volume" },
+  { key: "calls_active", label: "Active", group: "Volume" },
+  { key: "queued_now", label: "Queued", group: "Volume" },
+  { key: "calls_today", label: "All Today", group: "Volume" },
+  { key: "true_abandon_rate", label: "True Abandon Rate", group: "Abandonment" },
+  { key: "true_abandoned", label: "True Abandoned", group: "Abandonment" },
+  { key: "short_abandoned", label: "Short Abandoned", group: "Abandonment" },
+  { key: "max_abandon_wait", label: "Max Abandon Wait", group: "Abandonment" },
+  { key: "avg_handle_time_today", label: "Avg Handle Time", group: "Speed and Efficiency" },
+  { key: "avg_speed_of_answer", label: "Avg Speed of Answer", group: "Speed and Efficiency" },
+  { key: "service_level_realtime", label: "Service Level", group: "Service Level" },
+  { key: "agents_enabled", label: "Enabled", group: "Agents" },
+  { key: "agents_available", label: "Available", group: "Agents" },
+  { key: "agents_occupied_approx", label: "Active", group: "Agents" },
+  { key: "agents_in_acw_approx", label: "Not Available", group: "Agents" },
+];
+
+const DEFAULT_ORDER = METRIC_DEFINITIONS.map((m) => m.key);
+
+const DEFAULT_VISIBILITY = Object.fromEntries(
+  METRIC_DEFINITIONS.map((m) => [m.key, true])
+) as Record<string, boolean>;
+
+const DEFAULT_HOURS_BREAKDOWN: HoursBreakdown = {
+  business_hours: 0,
+  outside_hours: 0,
+  weekend: 0,
+  business_hours_pct: 0,
+  outside_hours_pct: 0,
+  weekend_pct: 0,
+  business_hours_start: 9,
+  business_hours_end: 17,
+};
+
+function metricsForSection(orderedKeys: string[], groups: string[]) {
+  return orderedKeys.filter((key) => {
+    const group = METRIC_DEFINITIONS.find((m) => m.key === key)?.group;
+    return group != null && groups.includes(group);
+  });
+}
+
+function mergeMetricOrder(stored: string[]): string[] {
+  const known = new Set(DEFAULT_ORDER);
+  const cleaned = stored.filter((k) => known.has(k));
+  return [...cleaned, ...DEFAULT_ORDER.filter((k) => !cleaned.includes(k))];
+}
+
+function metricNumber(value: number | string | null | undefined): number | null {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  return Number.isNaN(n) ? null : n;
+}
+
+export default function LiveOperationsPage() {
+  useRealtimeDashboard();
+  const setPageTitle = useUiStore((s) => s.setPageTitle);
+  const liveMetrics = useRealtimeStore((s) => s.liveMetrics);
+  const connectionStatus = useRealtimeStore((s) => s.connectionStatus);
+  const queueStatuses = useRealtimeStore((s) => s.queueStatuses);
+  const liveFeed = useRealtimeStore((s) => s.liveFeed);
+  const agentsPresence = useRealtimeStore((s) => s.agentsPresence);
+  const teamQueueBreakdown = useRealtimeStore((s) => s.teamQueueBreakdown);
+  const hourlyVolume = useRealtimeStore((s) => s.hourlyVolume);
+  const hoursBreakdown = useRealtimeStore((s) => s.hoursBreakdown);
+  const slaBands = useRealtimeStore((s) => s.slaBands);
+  const snapshotAt = useRealtimeStore((s) => s.snapshotAt);
+  const setLiveMetrics = useRealtimeStore((s) => s.setLiveMetrics);
+  const userId = useAuthStore((s) => s.user?.user_id);
+  const userRole = useAuthStore((s) => s.user?.role);
+  const isAdmin = userRole === "admin";
+
+  const [paused, setPaused] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
+  const [configTab, setConfigTab] = useState<"visibility" | "alerts">("visibility");
+  const [slaModalOpen, setSlaModalOpen] = useState(false);
+  const [savingSla, setSavingSla] = useState(false);
+  const [storedVisibility, setStoredVisibility] = useLocalStorage<Record<string, boolean>>(
+    VISIBILITY_KEY,
+    DEFAULT_VISIBILITY
+  );
+  const [storedOrder, setStoredOrder] = useLocalStorage<string[]>(ORDER_KEY, DEFAULT_ORDER);
+  const [storedThresholds, setStoredThresholds] = useLocalStorage<MetricThresholdConfig>(
+    thresholdStorageKey(userId),
+    {}
+  );
+
+  const thresholdConfig = useMemo(
+    () => normalizeThresholdConfig(storedThresholds),
+    [storedThresholds]
+  );
+
+  const { tierColors } = useRealtimeMetricAlerts(liveMetrics, thresholdConfig, METRIC_DEFINITIONS);
+
+  const visibility = useMemo(
+    () => ({ ...DEFAULT_VISIBILITY, ...storedVisibility }),
+    [storedVisibility]
+  );
+
+  const metricOrder = useMemo(() => mergeMetricOrder(storedOrder), [storedOrder]);
+
+  const orderedVisibleMetrics = useMemo(
+    () => metricOrder.filter((key) => visibility[key]),
+    [metricOrder, visibility]
+  );
+
+  const handleMetricReorder = useCallback(
+    (fromKey: string, toKey: string) => {
+      setStoredOrder((prev) => {
+        const merged = mergeMetricOrder(prev);
+        const next = reorderKeys(merged, fromKey, toKey);
+        return next;
+      });
+    },
+    [setStoredOrder]
+  );
+
+  const slaTargetPercent = metricNumber(liveMetrics.realtime_sla_percent) ?? 80;
+  const slaTargetSeconds = metricNumber(liveMetrics.realtime_sla_seconds) ?? 20;
+  const shortAbandonThreshold = metricNumber(liveMetrics.short_abandon_threshold) ?? 10;
+  const serviceLevel = metricNumber(liveMetrics.service_level_realtime) ?? 0;
+  const trueAbandonRate = metricNumber(liveMetrics.true_abandon_rate) ?? 0;
+  const maxAbandonWait = liveMetrics.max_abandon_wait;
+
+  const { data: adminSlaSettings } = useQuery({
+    queryKey: ["realtime-sla-settings"],
+    queryFn: async () => {
+      const { data } = await apiClient.get<RealtimeSlaSettings>("/admin/tenant/realtime-settings");
+      return data;
+    },
+    enabled: isAdmin,
+  });
+
+  const slaFormInitial: RealtimeSlaSettings = {
+    realtime_sla_percent: adminSlaSettings?.realtime_sla_percent ?? slaTargetPercent,
+    realtime_sla_seconds: adminSlaSettings?.realtime_sla_seconds ?? slaTargetSeconds,
+    short_abandon_seconds: adminSlaSettings?.short_abandon_seconds ?? shortAbandonThreshold,
+  };
+
+  useEffect(() => setPageTitle("Live Operations"), [setPageTitle]);
+
+  const toggleVisibility = (key: string) => {
+    setStoredVisibility((prev) => ({
+      ...prev,
+      ...DEFAULT_VISIBILITY,
+      ...prev,
+      [key]: !(prev[key] ?? true),
+    }));
+  };
+
+  const saveSlaSettings = useCallback(
+    async (values: RealtimeSlaSettings) => {
+      setSavingSla(true);
+      try {
+        await apiClient.put("/admin/tenant/realtime-settings", values);
+        const { data } = await apiClient.get<{ kpis?: SnapshotKpis }>("/metrics/realtime?rebuild=true");
+        if (data.kpis) {
+          setLiveMetrics(mapKpisToLiveMetrics(data.kpis));
+        }
+        toast.success("Real-time SLA settings updated.");
+        setSlaModalOpen(false);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Could not save SLA settings.");
+      } finally {
+        setSavingSla(false);
+      }
+    },
+    [setLiveMetrics]
+  );
+
+  const tileTierProps = (key: string) => ({
+    tierColor: tierColors[key] ?? null,
+    valueClassName: tierValueClass(tierColors[key]),
+  });
+
+  const renderMetric = (key: string) => {
+    if (!visibility[key]) return null;
+
+    const def = METRIC_DEFINITIONS.find((m) => m.key === key);
+    const compact = def?.group === "Agents" || def?.group === "Volume";
+
+    const tile = (
+      metricKey: string,
+      title: string,
+      value: number | null,
+      format: MetricDisplayFormat = "count",
+      extra?: {
+        showDashWhenEmpty?: boolean;
+        subtitle?: string;
+        tooltip?: string;
+      }
+    ) => (
+      <LiveMetricTile
+        key={metricKey}
+        title={title}
+        value={value}
+        format={format}
+        compact={compact}
+        showDashWhenEmpty={extra?.showDashWhenEmpty}
+        subtitle={extra?.subtitle}
+        tooltip={extra?.tooltip}
+        tierColor={tileTierProps(metricKey).tierColor}
+        valueClassName={tileTierProps(metricKey).valueClassName}
+      />
+    );
+
+    switch (key) {
+      case "calls_offered":
+        return tile(key, "Calls Offered", metricNumber(liveMetrics.calls_offered));
+      case "calls_answered":
+        return tile(key, "Calls Answered", metricNumber(liveMetrics.calls_answered));
+      case "calls_active":
+        return tile(key, "Active", metricNumber(liveMetrics.calls_active));
+      case "queued_now":
+        return tile(key, "Queued", metricNumber(liveMetrics.queued_now));
+      case "calls_today":
+        return tile(key, "All Today", metricNumber(liveMetrics.calls_today));
+      case "true_abandon_rate":
+        return tile(key, "True Abandon Rate", trueAbandonRate, "percent");
+      case "true_abandoned":
+        return tile(key, "True Abandoned", metricNumber(liveMetrics.true_abandoned));
+      case "short_abandoned":
+        return tile(key, "Short Abandoned", metricNumber(liveMetrics.short_abandoned));
+      case "max_abandon_wait":
+        return tile(
+          key,
+          "Max Abandon Wait",
+          maxAbandonWait == null ? null : Number(maxAbandonWait),
+          "duration",
+          { showDashWhenEmpty: true }
+        );
+      case "avg_handle_time_today":
+        return tile(
+          key,
+          "Avg Handle Time",
+          metricNumber(liveMetrics.avg_handle_time_today),
+          "duration"
+        );
+      case "avg_speed_of_answer":
+        return tile(
+          key,
+          "Avg Speed of Answer",
+          metricNumber(liveMetrics.avg_speed_of_answer),
+          "seconds"
+        );
+      case "service_level_realtime":
+        return tile(key, "Service Level", serviceLevel, "percent", {
+          subtitle: `Target: ${slaTargetPercent}% in ${slaTargetSeconds}s`,
+        });
+      case "agents_enabled":
+        return tile(key, "Enabled", metricNumber(liveMetrics.agents_enabled));
+      case "agents_available":
+        return tile(key, "Available", metricNumber(liveMetrics.agents_available));
+      case "agents_occupied_approx":
+        return tile(key, "Active", metricNumber(liveMetrics.agents_occupied_approx), "count", {
+          tooltip: AGENT_TOOLTIP,
+        });
+      case "agents_in_acw_approx":
+        return tile(key, "Not Available", metricNumber(liveMetrics.agents_in_acw_approx), "count", {
+          tooltip: AGENT_TOOLTIP,
+        });
+      default:
+        return null;
+    }
+  };
+
+  const slaBandsDisplay: SlaBands = slaBands ?? {
+    met: { count: 0, percent: 0 },
+    borderline: { count: 0, percent: 0 },
+    missed: { count: 0, percent: 0 },
+    target_seconds: slaTargetSeconds,
+    target_percent: slaTargetPercent,
+  };
+
+  const agentSectionKeys = metricsForSection(orderedVisibleMetrics, ["Agents"]);
+  const inboundSectionKeys = metricsForSection(orderedVisibleMetrics, ["Volume"]);
+  const performanceSectionKeys = metricsForSection(orderedVisibleMetrics, [
+    "Abandonment",
+    "Speed and Efficiency",
+    "Service Level",
+  ]);
+
+  return (
+    <div className="space-y-5" aria-label="Live operations dashboard">
+      <LiveOpsHeader
+        connectionStatus={connectionStatus}
+        lastUpdated={snapshotAt}
+        onConfigure={() => {
+          setConfigTab("visibility");
+          setConfigOpen(true);
+        }}
+      />
+
+      <SlaAchievementBanner
+        bands={slaBandsDisplay}
+        serviceLevel={serviceLevel}
+        targetPercent={slaTargetPercent}
+      />
+
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800/50 dark:text-slate-300">
+        <span>
+          SLA target: {slaTargetPercent}% answered within {slaTargetSeconds}s · Short abandon:{" "}
+          {shortAbandonThreshold}s
+        </span>
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={() => setSlaModalOpen(true)}
+            className="font-medium text-brand-600 hover:underline dark:text-brand-400"
+          >
+            Edit SLA settings
+          </button>
+        ) : null}
+      </div>
+
+      <LiveOpsSection title="Agents Right Now" subtitle="Live agent pool and presence">
+        <div className="grid gap-4 xl:grid-cols-2">
+          {agentSectionKeys.length > 0 ? (
+            <LiveMetricGrid
+              orderedKeys={agentSectionKeys}
+              onReorder={handleMetricReorder}
+              renderTile={renderMetric}
+              density="dense"
+            />
+          ) : (
+            <p className="text-sm text-slate-500">No agent metrics visible. Use Configure to enable tiles.</p>
+          )}
+          <AgentPresenceTable agents={agentsPresence} />
+        </div>
+      </LiveOpsSection>
+
+      <LiveOpsSection title="Inbound Right Now" subtitle="Current inbound demand and queue breakdown">
+        {inboundSectionKeys.length > 0 ? (
+          <LiveMetricGrid
+            orderedKeys={inboundSectionKeys}
+            onReorder={handleMetricReorder}
+            renderTile={renderMetric}
+            density="dense"
+          />
+        ) : null}
+        <div className="mt-4 grid gap-4 lg:grid-cols-3">
+          <div className="lg:col-span-2">
+            <TeamQueueStackedChart data={teamQueueBreakdown} />
+          </div>
+          <div className="rounded-xl border bg-white p-3 shadow-sm dark:bg-slate-900">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Queue status</p>
+            {queueStatuses.length === 0 ? (
+              <p className="mt-4 text-center text-sm text-slate-500">Waiting for queue snapshot…</p>
+            ) : (
+              <ul className="mt-3 max-h-56 space-y-2 overflow-y-auto text-sm">
+                {queueStatuses.map((q) => (
+                  <li
+                    key={q.queue_id}
+                    className="rounded-lg border border-slate-100 px-3 py-2 dark:border-slate-800"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium">{q.queue_name}</span>
+                      <span
+                        className={cn(
+                          "text-xs font-semibold",
+                          q.sla_pct >= 80 ? "text-good" : q.sla_pct >= 70 ? "text-warn" : "text-critical"
+                        )}
+                      >
+                        {q.sla_pct}% SLA
+                      </span>
+                    </div>
+                    <dl className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                      <div>
+                        <dt>Waiting</dt>
+                        <dd className="font-medium text-slate-800 dark:text-slate-200">{q.waiting}</dd>
+                      </div>
+                      <div>
+                        <dt>Longest</dt>
+                        <dd>{q.longest_wait_seconds}s</dd>
+                      </div>
+                      <div>
+                        <dt>On call</dt>
+                        <dd>{q.agents_on_call}</dd>
+                      </div>
+                    </dl>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </LiveOpsSection>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="lg:col-span-2">
+          <HourlyVolumeChart data={hourlyVolume} />
+        </div>
+        <HoursBreakdownPanel data={hoursBreakdown ?? DEFAULT_HOURS_BREAKDOWN} />
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <LiveOpsSection title="Performance Today" subtitle="Abandonment, speed, and service level">
+          {performanceSectionKeys.length > 0 ? (
+            <LiveMetricGrid
+              orderedKeys={performanceSectionKeys}
+              onReorder={handleMetricReorder}
+              renderTile={renderMetric}
+            />
+          ) : (
+            <p className="text-sm text-slate-500">No performance metrics visible.</p>
+          )}
+        </LiveOpsSection>
+        <LiveCallActivityPanel
+          feed={liveFeed}
+          totalToday={metricNumber(liveMetrics.calls_today) ?? 0}
+          paused={paused}
+          onPauseChange={setPaused}
+        />
+      </div>
+
+      {configOpen ? (
+        <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={() => setConfigOpen(false)}>
+          <div
+            className="h-full w-full max-w-md overflow-y-auto bg-white p-6 shadow-xl dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-labelledby="configure-metrics-title"
+          >
+            <div className="flex items-center justify-between">
+              <h2 id="configure-metrics-title" className="text-lg font-semibold">
+                Configure Live Operations
+              </h2>
+              <button type="button" onClick={() => setConfigOpen(false)} aria-label="Close">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="mt-4 flex gap-1 rounded-lg border p-1 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setConfigTab("visibility")}
+                className={cn(
+                  "flex-1 rounded-md px-3 py-1.5 text-sm font-medium",
+                  configTab === "visibility"
+                    ? "bg-brand-600 text-white"
+                    : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"
+                )}
+              >
+                Visibility
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfigTab("alerts")}
+                className={cn(
+                  "flex-1 rounded-md px-3 py-1.5 text-sm font-medium",
+                  configTab === "alerts"
+                    ? "bg-brand-600 text-white"
+                    : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"
+                )}
+              >
+                Threshold Colours
+              </button>
+            </div>
+            {configTab === "visibility" ? (
+              <div className="mt-6 space-y-3">
+                {METRIC_DEFINITIONS.map((metric) => (
+                  <label key={metric.key} className="flex cursor-pointer items-center justify-between gap-3">
+                    <span className="text-sm">{metric.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={visibility[metric.key] ?? true}
+                      onChange={() => toggleVisibility(metric.key)}
+                      className="h-4 w-4 rounded border"
+                    />
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-6">
+                <MetricThresholdPanel
+                  definitions={METRIC_DEFINITIONS}
+                  config={thresholdConfig}
+                  onChange={setStoredThresholds}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {slaModalOpen && isAdmin ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div
+            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white p-6 shadow-xl dark:bg-slate-900"
+            role="dialog"
+            aria-labelledby="sla-settings-title"
+          >
+            <div className="flex items-center justify-between">
+              <h2 id="sla-settings-title" className="text-lg font-semibold">
+                Real-Time SLA Settings
+              </h2>
+              <button type="button" onClick={() => setSlaModalOpen(false)} aria-label="Close">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="mt-4">
+              <RealtimeSlaSettingsForm
+                initial={slaFormInitial}
+                saving={savingSla}
+                onSave={saveSlaSettings}
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

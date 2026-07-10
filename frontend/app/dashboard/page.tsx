@@ -1,0 +1,182 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { KPICard } from "@/components/widgets/KPICard";
+import { LineChart } from "@/components/charts/LineChart";
+import { BarChart } from "@/components/charts/BarChart";
+import { DataTable } from "@/components/tables/DataTable";
+import { ErrorCard } from "@/components/ui/ErrorCard";
+import { AgentDetailDrawer } from "@/components/agents/AgentDetailDrawer";
+import { useUiStore } from "@/stores/uiStore";
+import {
+  useHandleTimeDistribution,
+  useKpiSparklines,
+  useMetricsSummaryCompare,
+  useTopAgents,
+  useVolumeTrend,
+} from "@/hooks/useMetrics";
+import { KPI_THRESHOLDS, percentChange, trendDirection } from "@/lib/periodCompare";
+import { SectionHeader } from "@/components/ui/SectionHeader";
+import { formatDuration } from "@/lib/utils";
+
+type AgentRow = Record<string, unknown>;
+
+function kpiVal(k: unknown): number {
+  if (typeof k === "number") return k;
+  if (k && typeof k === "object" && "value" in k) return Number((k as { value: number }).value) || 0;
+  return Number(k) || 0;
+}
+
+function kpiTrend(
+  key: string,
+  current: Record<string, unknown> | undefined,
+  previous: Record<string, unknown> | undefined
+) {
+  const cur = kpiVal(current?.[key]);
+  const prev = kpiVal(previous?.[key]);
+  const delta = percentChange(cur, prev);
+  return {
+    trend: delta !== undefined ? Math.abs(delta) : undefined,
+    trendDirection: trendDirection(delta),
+  };
+}
+
+export default function ExecutiveOverviewPage() {
+  const setPageTitle = useUiStore((s) => s.setPageTitle);
+  const dateRange = useUiStore((s) => s.dateRange);
+  const [selectedAgent, setSelectedAgent] = useState<AgentRow | null>(null);
+  const { current, previous, isLoading: compareLoading } = useMetricsSummaryCompare();
+  const kpis = current.data;
+  const prevKpis = previous.data;
+  const kpiLoading = current.isLoading || compareLoading;
+  const kpiError = current.isError;
+  const refetchKpis = current.refetch;
+  const sparklines = useKpiSparklines();
+  const {
+    data: volume,
+    isLoading: volLoading,
+    isError: volError,
+    refetch: refetchVol,
+  } = useVolumeTrend();
+  const {
+    data: buckets,
+    isLoading: bucketLoading,
+    isError: bucketError,
+    refetch: refetchBuckets,
+  } = useHandleTimeDistribution();
+  const {
+    data: agents,
+    isLoading: agentsLoading,
+    isError: agentsError,
+    refetch: refetchAgents,
+  } = useTopAgents();
+
+  useEffect(() => {
+    setPageTitle("Executive Overview");
+  }, [setPageTitle]);
+
+  const subtitle = `${new Date(dateRange.from).toLocaleDateString()} – ${new Date(dateRange.to).toLocaleDateString()}`;
+
+  if (kpiError) {
+    return <ErrorCard message="Could not load dashboard metrics." onRetry={() => void refetchKpis()} />;
+  }
+
+  const agentRows = (agents ?? []).map((row: Record<string, unknown>) => ({
+    agent_id: row.agent_id,
+    name: row.agent_name ?? row.name,
+    team: row.team_name ?? row.team,
+    calls_handled: row.total_interactions ?? row.calls_handled,
+    aht: row.avg_handle_time ?? row.aht,
+    csat: row.csat_avg ?? row.csat,
+    fcr_rate: row.fcr_rate,
+    abandon_rate: row.abandon_rate,
+  }));
+
+  const kpiDefs = [
+    { key: "total_interactions", title: "Total Interactions", unit: "count" as const },
+    { key: "abandon_rate", title: "Abandon Rate", unit: "percent" as const },
+    { key: "avg_handle_time", title: "Avg Handle Time", unit: "seconds" as const },
+    { key: "service_level", title: "Service Level (SLA%)", unit: "percent" as const },
+    { key: "csat_avg", title: "CSAT Score", unit: "score" as const },
+    { key: "fcr_rate", title: "FCR Rate", unit: "percent" as const },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
+        {kpiDefs.map(({ key, title, unit }) => {
+          const { trend, trendDirection: dir } = kpiTrend(key, kpis, prevKpis);
+          return (
+            <KPICard
+              key={key}
+              title={title}
+              value={kpiVal(kpis?.[key])}
+              unit={unit}
+              loading={kpiLoading || sparklines.isLoading}
+              trend={trend}
+              trendDirection={dir}
+              trendLabel="vs previous period"
+              sparklineData={sparklines[key as keyof typeof sparklines] as { value: number }[]}
+              threshold={KPI_THRESHOLDS[key]}
+            />
+          );
+        })}
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-5">
+        <div className="lg:col-span-3">
+          {volError ? (
+            <ErrorCard message="Could not load volume trend." onRetry={() => void refetchVol()} />
+          ) : (
+            <LineChart title="Volume Trend" subtitle={subtitle} data={volume ?? []} loading={volLoading} showLegend />
+          )}
+        </div>
+        <div className="lg:col-span-2">
+          {bucketError ? (
+            <ErrorCard message="Could not load handle time distribution." onRetry={() => void refetchBuckets()} />
+          ) : (
+            <BarChart
+              title="Handle Time Distribution"
+              subtitle={subtitle}
+              data={buckets ?? []}
+              loading={bucketLoading}
+              showPercentLabels
+            />
+          )}
+        </div>
+      </div>
+
+      <section aria-label="Top agents by CSAT">
+        <SectionHeader title="Top Agents" description="Ranked by CSAT score for the selected period" />
+        {agentsError ? (
+          <ErrorCard message="Could not load agent rankings." onRetry={() => void refetchAgents()} />
+        ) : (
+          <DataTable
+            columns={[
+              { key: "name", label: "Name", sortable: true },
+              { key: "team", label: "Team", sortable: true },
+              { key: "calls_handled", label: "Calls Handled", sortable: true },
+              {
+                key: "aht",
+                label: "AHT",
+                sortable: true,
+                render: (r) => formatDuration(Number(r.aht)),
+              },
+              { key: "csat", label: "CSAT", sortable: true },
+              { key: "fcr_rate", label: "FCR Rate", sortable: true },
+              { key: "abandon_rate", label: "Abandon Rate", sortable: true },
+            ]}
+            data={agentRows as Record<string, unknown>[]}
+            loading={agentsLoading}
+            pagination={false}
+            onRowClick={(row) => setSelectedAgent(row as AgentRow)}
+          />
+        )}
+      </section>
+
+      {selectedAgent && (
+        <AgentDetailDrawer agent={selectedAgent} onClose={() => setSelectedAgent(null)} />
+      )}
+    </div>
+  );
+}
