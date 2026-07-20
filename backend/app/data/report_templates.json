@@ -11,9 +11,9 @@
   {
     "template_id": "agent-scorecard",
     "name": "Agent Performance Scorecard",
-    "description": "Agent-level handle time, CSAT, FCR, and transfer rate for coaching.",
+    "description": "Agent-level handle time, CSAT, and transfer rate for coaching.",
     "config": {
-      "metrics": ["total_interactions", "avg_handle_time", "avg_talk_time", "csat_avg", "fcr_rate", "transfer_rate", "throughput_per_hour"],
+      "metrics": ["total_interactions", "avg_handle_time", "avg_talk_time", "csat_avg", "transfer_rate", "throughput_per_hour"],
       "group_by": "agent"
     }
   },
@@ -31,7 +31,7 @@
     "name": "Disposition Analysis",
     "description": "Disposition breakdown with interaction volume and FCR context.",
     "config": {
-      "metrics": ["total_interactions", "fcr_rate", "avg_handle_time"],
+      "metrics": ["total_interactions", "fcr_rate", "repeat_contact_rate"],
       "group_by": "disposition"
     }
   },
@@ -67,17 +67,18 @@
     "name": "Executive Summary",
     "description": "Single-period leadership snapshot across volume, SLA, CX, and efficiency.",
     "config": {
-      "metrics": ["total_interactions", "abandon_rate", "avg_handle_time", "service_level", "csat_avg", "fcr_rate", "nps_avg", "throughput_per_hour"],
+      "metrics": ["total_interactions", "abandon_rate", "avg_handle_time", "service_level", "csat_avg", "nps_avg", "throughput_per_hour"],
       "group_by": null
     }
   },
   {
     "template_id": "hourly-intraday",
     "name": "Hourly Intraday Pattern",
-    "description": "Hour-of-day volume and abandon patterns for staffing decisions.",
+    "description": "Intraday volume, abandon, SLA, and AHT trend patterns for staffing decisions.",
     "config": {
-      "metrics": ["total_interactions", "calls_offered", "abandon_rate", "avg_speed_of_answer"],
-      "group_by": "hour"
+      "metrics": ["volume_trend", "abandon_rate_trend", "sla_trend", "aht_trend"],
+      "group_by": null,
+      "trend_interval": "hour"
     }
   },
   {

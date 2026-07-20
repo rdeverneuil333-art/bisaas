@@ -20,6 +20,8 @@ export interface MetricCatalogEntry {
   id: string;
   label: string;
   description: string;
+  unit?: string;
+  report_tags?: string[];
   aggregate_sql: boolean;
   engine_only: boolean;
   requires_queue_join: boolean;
@@ -27,15 +29,25 @@ export interface MetricCatalogEntry {
   distribution: boolean;
 }
 
+export interface MetricCompatibilityRules {
+  families: Record<string, string>;
+  incompatible_pairs: string[][];
+  pair_explanations: Record<string, string>;
+}
+
 export interface MetricCatalogCategory {
   name: string;
   metrics: MetricCatalogEntry[];
 }
 
+export type TrendInterval = "30min" | "hour" | "day" | "week";
+
 export interface MetricCatalogResponse {
   categories: MetricCatalogCategory[];
   total_count: number;
+  compatibility?: MetricCompatibilityRules;
   group_by_options: { id: string; label: string }[];
+  trend_interval_options?: { id: TrendInterval; label: string }[];
 }
 
 export interface ReportFilters {
@@ -56,12 +68,16 @@ export interface ReportSchedule {
   format?: "csv" | "xlsx" | "pdf";
 }
 
+export type ReportDisplayMode = "table" | "chart" | "both";
+
 export interface ReportConfig {
   metrics: string[];
   group_by: string | null;
   date_range: { date_from: string; date_to: string };
   filters?: ReportFilters;
   compare_previous?: boolean;
+  trend_interval?: TrendInterval;
+  display_mode?: ReportDisplayMode;
 }
 
 export interface ReportTemplate {
@@ -71,5 +87,7 @@ export interface ReportTemplate {
   config: {
     metrics: string[];
     group_by: string | null;
+    trend_interval?: TrendInterval;
+    display_mode?: ReportDisplayMode;
   };
 }

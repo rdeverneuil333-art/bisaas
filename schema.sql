@@ -186,6 +186,20 @@ CREATE TABLE IF NOT EXISTS saved_reports (
 
 CREATE INDEX IF NOT EXISTS idx_saved_reports_tenant ON saved_reports(tenant_id);
 
+-- Saved custom dashboards (real-time display configs)
+CREATE TABLE IF NOT EXISTS saved_dashboards (
+  dashboard_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(tenant_id),
+  owner_id UUID NOT NULL REFERENCES users(user_id),
+  name VARCHAR NOT NULL,
+  description TEXT,
+  config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_saved_dashboards_tenant ON saved_dashboards(tenant_id);
+
 -- AI query log
 CREATE TABLE IF NOT EXISTS ai_query_log (
   query_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

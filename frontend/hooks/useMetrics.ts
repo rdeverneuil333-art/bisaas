@@ -35,8 +35,10 @@ export function useMetricsQueryInvalidation() {
     void qc.invalidateQueries({ queryKey: ["agent-csat-trend"] });
     void qc.invalidateQueries({ queryKey: ["metrics-cx"] });
     void qc.invalidateQueries({ queryKey: ["metrics-fcr-trend"] });
+    void qc.invalidateQueries({ queryKey: ["metrics-repeat-contact-trend"] });
     void qc.invalidateQueries({ queryKey: ["metrics-csat-trend"] });
     void qc.invalidateQueries({ queryKey: ["cx-surveys"] });
+    void qc.invalidateQueries({ queryKey: ["cx-repeat-contacts"] });
     void qc.invalidateQueries({ queryKey: ["metrics-summary-previous"] });
     void qc.invalidateQueries({ queryKey: ["kpi-sparklines"] });
     void qc.invalidateQueries({ queryKey: ["queue-sla-trends"] });
@@ -52,7 +54,7 @@ function sparklineRange(): { from: string; to: string } {
 }
 
 export function useMetricTrend(
-  metric: "volume" | "aht" | "abandon_rate" | "sla" | "csat" | "fcr",
+  metric: "volume" | "aht" | "abandon_rate" | "sla" | "csat" | "fcr" | "repeat_contact",
   interval: "hour" | "day" | "week" = "day",
   extra?: { dateRange?: { from: string; to: string }; queueIds?: string[] }
 ) {
@@ -198,6 +200,10 @@ export function useCxMetrics() {
         nps_score: number;
         fcr_rate: number;
         survey_response_rate: number;
+        repeat_contact_count: number;
+        repeat_contact_rate: number;
+        repeat_by_queue: { label: string; count: number; rate: number }[];
+        repeat_by_channel: { label: string; count: number; rate: number }[];
         csat_distribution: { label: string; value: number }[];
         nps_breakdown: {
           promoter_pct: number;
@@ -215,6 +221,10 @@ export function useCxMetrics() {
 
 export function useFcrTrend() {
   return useMetricTrend("fcr", "day");
+}
+
+export function useRepeatContactTrend() {
+  return useMetricTrend("repeat_contact", "day");
 }
 
 export function useMetricsSummary() {

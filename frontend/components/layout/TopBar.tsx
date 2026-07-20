@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Bell, Moon, Sun, ChevronDown, X } from "lucide-react";
 import { DateRangePicker } from "./DateRangePicker";
+import { CheckboxListActions } from "@/components/ui/CheckboxListActions";
 import { useUiStore, type GlobalFilters } from "@/stores/uiStore";
 import { useMetricsQueryInvalidation } from "@/hooks/useMetrics";
 import { apiClient } from "@/services/apiClient";
@@ -73,6 +74,15 @@ export function TopBar() {
     setFilters({ [key]: next } as Partial<GlobalFilters>);
   };
 
+  const selectAllFilter = (key: FilterKey) => {
+    const allIds = optionsFor(key).map((opt) => opt.id);
+    setFilters({ [key]: allIds } as Partial<GlobalFilters>);
+  };
+
+  const unselectAllFilter = (key: FilterKey) => {
+    setFilters({ [key]: [] } as Partial<GlobalFilters>);
+  };
+
   const optionsFor = (key: FilterKey): { id: string; label: string }[] => {
     if (key === "connectorIds") {
       return connectorOptions.map((c) => ({
@@ -100,7 +110,7 @@ export function TopBar() {
   };
 
   return (
-    <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/80 backdrop-blur-xl dark:border-slate-700/60 dark:bg-brand-950/80">
+    <header className="sticky top-0 z-20 shrink-0 border-b border-slate-200/80 bg-white/80 backdrop-blur-xl dark:border-slate-700/60 dark:bg-brand-950/80">
       <div className="flex flex-col gap-4 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
@@ -153,10 +163,16 @@ export function TopBar() {
 
             {openFilter && (
               <div className="absolute left-0 top-full z-30 mt-2 w-64 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-float dark:border-slate-600 dark:bg-brand-900">
-                <div className="border-b border-slate-100 px-3 py-2 dark:border-slate-700">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 dark:border-slate-700">
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                     {FILTER_LABELS[openFilter]}
                   </p>
+                  <CheckboxListActions
+                    totalCount={optionsFor(openFilter).length}
+                    selectedCount={filters[openFilter].length}
+                    onSelectAll={() => selectAllFilter(openFilter)}
+                    onUnselectAll={() => unselectAllFilter(openFilter)}
+                  />
                 </div>
                 <div className="scrollbar-thin max-h-52 overflow-y-auto p-2">
                   {optionsFor(openFilter).length === 0 ? (

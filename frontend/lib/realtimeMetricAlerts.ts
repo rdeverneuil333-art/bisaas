@@ -39,13 +39,23 @@ export const METRIC_ALERT_FORMATS: Record<string, MetricDisplayFormat> = {
   true_abandoned: "count",
   short_abandoned: "count",
   max_abandon_wait: "duration",
+  abandon_rate_today: "percent",
   avg_handle_time_today: "duration",
   avg_speed_of_answer: "seconds",
   service_level_realtime: "percent",
+  sla_today: "percent",
   agents_enabled: "count",
   agents_available: "count",
   agents_occupied_approx: "count",
   agents_in_acw_approx: "count",
+};
+
+/** Shared threshold keys across differently named live metric fields. */
+export const THRESHOLD_KEY_ALIASES: Record<string, string[]> = {
+  sla_today: ["service_level_realtime"],
+  service_level_realtime: ["sla_today"],
+  abandon_rate_today: ["true_abandon_rate"],
+  true_abandon_rate: ["abandon_rate_today"],
 };
 
 export function createEmptyRule(): MetricThresholdRule {
@@ -140,10 +150,28 @@ export function evaluateLiveMetricTiers(
   return colors;
 }
 
+export function resolveMetricTierColor(
+  tierColors: Record<string, TierColor>,
+  metricKey: string
+): TierColor | null {
+  if (tierColors[metricKey]) return tierColors[metricKey];
+  for (const alias of THRESHOLD_KEY_ALIASES[metricKey] ?? []) {
+    if (tierColors[alias]) return tierColors[alias];
+  }
+  return null;
+}
+
 export function tierValueClass(color: TierColor | undefined | null): string | undefined {
   if (color === "green") return "text-good";
   if (color === "orange") return "text-warn";
   if (color === "red") return "text-critical";
+  return undefined;
+}
+
+export function tierValueClassDark(color: TierColor | undefined | null): string | undefined {
+  if (color === "green") return "text-green-400";
+  if (color === "orange") return "text-amber-400";
+  if (color === "red") return "text-red-400";
   return undefined;
 }
 

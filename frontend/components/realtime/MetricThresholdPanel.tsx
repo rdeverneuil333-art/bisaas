@@ -11,6 +11,7 @@ import {
   type MetricThresholdTier,
   type TierColor,
 } from "@/lib/realtimeMetricAlerts";
+import { CheckboxListActions } from "@/components/ui/CheckboxListActions";
 
 type MetricDef = { key: string; label: string; group: string };
 
@@ -83,12 +84,44 @@ export function MetricThresholdPanel({ definitions, config, onChange }: Props) {
     onChange(next);
   };
 
+  const enabledCount = definitions.filter((metric) => (config[metric.key] ?? createEmptyRule()).enabled).length;
+
+  const selectAllThresholds = () => {
+    const next = { ...config };
+    for (const metric of definitions) {
+      next[metric.key] = {
+        ...(config[metric.key] ?? createEmptyRule()),
+        enabled: true,
+      };
+    }
+    onChange(next);
+  };
+
+  const unselectAllThresholds = () => {
+    const next = { ...config };
+    for (const metric of definitions) {
+      next[metric.key] = {
+        ...(config[metric.key] ?? createEmptyRule()),
+        enabled: false,
+      };
+    }
+    onChange(next);
+  };
+
   return (
     <div className="space-y-4">
-      <p className="text-xs text-slate-500">
-        Define three value ranges per metric. The tile colour updates live when the current value
-        falls within a range. Leave min or max empty for an open bound.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="text-xs text-slate-500">
+          Define three value ranges per metric. The tile colour updates live when the current value
+          falls within a range. Leave min or max empty for an open bound.
+        </p>
+        <CheckboxListActions
+          totalCount={definitions.length}
+          selectedCount={enabledCount}
+          onSelectAll={selectAllThresholds}
+          onUnselectAll={unselectAllThresholds}
+        />
+      </div>
 
       {grouped.map(({ group, metrics }) => (
         <div key={group}>

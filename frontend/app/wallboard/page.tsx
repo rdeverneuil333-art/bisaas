@@ -9,9 +9,10 @@ import { useAuthStore } from "@/stores/authStore";
 import { useTenantStore } from "@/stores/tenantStore";
 import { getAccessTokenFromCookie } from "@/lib/authCookies";
 import { apiClient } from "@/services/apiClient";
-import { KPI_THRESHOLDS } from "@/lib/periodCompare";
+import { ConfigureThresholdsButton } from "@/components/realtime/ConfigureThresholdsButton";
+import { RealtimeThresholdProvider, useRealtimeThresholds } from "@/components/realtime/RealtimeThresholdProvider";
+import { resolveMetricTierColor, tierValueClass } from "@/lib/realtimeMetricAlerts";
 import { cn, formatDuration, formatInTenantTimezone, formatPercent } from "@/lib/utils";
-import type { KpiThreshold } from "@/components/widgets/KPICard";
 
 function decodeJwtExp(token: string): number | null {
   try {
@@ -33,16 +34,6 @@ function isTokenValid(token: string | null | undefined): boolean {
   return exp * 1000 > Date.now();
 }
 
-function thresholdTextColor(value: number, threshold?: KpiThreshold): string {
-  if (!threshold) return "text-white";
-  const { good, warn, higherIsBetter = true } = threshold;
-  const goodOk = higherIsBetter ? value >= good : value <= good;
-  const warnOk = higherIsBetter ? value >= warn : value <= warn;
-  if (goodOk) return "text-good";
-  if (warnOk) return "text-warn";
-  return "text-critical";
-}
-
 function formatLongestWait(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = Math.round(seconds % 60);
@@ -50,17 +41,25 @@ function formatLongestWait(seconds: number): string {
 }
 
 const KPI_ITEMS: {
-  key: keyof typeof KPI_THRESHOLDS | null;
   metricKey: string;
   label: string;
   format: (v: number) => string;
+  fallbackClass?: string;
 }[] = [
-  { key: "total_interactions", metricKey: "calls_today", label: "Calls Today", format: (v) => Math.round(v).toLocaleString() },
-  { key: null, metricKey: "calls_active", label: "Active Now", format: (v) => Math.round(v).toLocaleString() },
-  { key: "abandon_rate", metricKey: "abandon_rate_today", label: "Abandon Rate", format: (v) => formatPercent(v) },
-  { key: "avg_handle_time", metricKey: "avg_handle_time_today", label: "Avg Handle Time", format: (v) => formatDuration(v) },
-  { key: "service_level", metricKey: "sla_today", label: "SLA Today", format: (v) => formatPercent(v) },
-  { key: null, metricKey: "agents_available", label: "Agents Available", format: (v) => Math.round(v).toLocaleString() },
+  { metricKey: "calls_today", label: "Calls Today", format: (v) => Math.round(v).toLocaleString() },
+  { metricKey: "calls_active", label: "Active Now", format: (v) => Math.round(v).toLocaleString() },
+  {
+    metricKey: "abandon_rate_today",
+    label: "Abandon Rate",
+    format: (v) => formatPercent(v),
+  },
+  {
+    metricKey: "avg_handle_time_today",
+    label: "Avg Handle Time",
+    format: (v) => formatDuration(v),
+  },
+  { metricKey: "sla_today", label: "SLA Today", format: (v) => formatPercent(v) },
+  { metricKey: "agents_available", label: "Agents Available", format: (v) => Math.round(v).toLocaleString() },
 ];
 
 const WS_STATUS: Record<string, { dot: string; label: string }> = {
@@ -76,6 +75,7 @@ function WallboardContent() {
   const queueStatuses = useRealtimeStore((s) => s.queueStatuses);
   const liveFeed = useRealtimeStore((s) => s.liveFeed);
   const tenant = useTenantStore((s) => s.tenant);
+  const thresholdControls = useRealtimeThresholds();
   const timezone = tenant?.timezone ?? "UTC";
   const [clock, setClock] = useState(() =>
     formatInTenantTimezone(new Date().toISOString(), timezone, "HH:mm:ss")
@@ -119,6 +119,9 @@ function WallboardContent() {
           </div>
         </div>
         <div className="flex items-center gap-5">
+          {thresholdControls ? (
+            <ConfigureThresholdsButton onClick={thresholdControls.openThresholdConfig} />
+          ) : null}
           <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium uppercase tracking-wide">
             <span className={cn("h-2 w-2 rounded-full", status.dot)} aria-hidden />
             {status.label}
@@ -129,16 +132,18 @@ function WallboardContent() {
 
       <section className="relative z-10 mx-8 shrink-0 rounded-2xl border border-white/10 bg-white/5 px-6 py-6 backdrop-blur-md" aria-label="Live KPI ticker">
         <div className="grid grid-cols-2 gap-6 md:grid-cols-3 xl:grid-cols-6">
-          {KPI_ITEMS.map(({ key, metricKey, label, format }) => {
+          {KPI_ITEMS.map(({ metricKey, label, format, fallbackClass }) => {
             const value = Number(liveMetrics[metricKey] ?? 0);
-            const threshold = key ? KPI_THRESHOLDS[key] : undefined;
+            const tierColor = thresholdControls
+              ? resolveMetricTierColor(thresholdControls.tierColors, metricKey)
+              : null;
             return (
               <div key={metricKey} className="text-center md:text-left">
                 <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-500">{label}</p>
                 <p
                   className={cn(
                     "font-display mt-1 text-4xl font-semibold tabular-nums tracking-tight",
-                    thresholdTextColor(value, threshold)
+                    tierValueClass(tierColor) ?? fallbackClass ?? "text-white"
                   )}
                 >
                   {format(value)}
@@ -294,6 +299,9 @@ export default function WallboardPage() {
             timezone: data.tenant?.timezone ?? "UTC",
           });
         }
+        if (data.user) {
+          useAuthStore.setState({ user: data.user });
+        }
         setReady(true);
       } catch {
         router.replace("/login?next=/wallboard");
@@ -310,5 +318,9 @@ export default function WallboardPage() {
     );
   }
 
-  return <WallboardContent />;
+  return (
+    <RealtimeThresholdProvider modalTitle="Configure Thresholds — Wallboard">
+      <WallboardContent />
+    </RealtimeThresholdProvider>
+  );
 }

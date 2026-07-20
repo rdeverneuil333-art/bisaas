@@ -26,7 +26,11 @@ function isTokenValid(token: string | undefined | null): boolean {
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // /wallboard handles authentication client-side; it is intentionally excluded from this matcher.
+  // /wallboard and /dashboards/* handle authentication client-side.
+  if (pathname.startsWith("/dashboards/")) {
+    return NextResponse.next();
+  }
+
   if (pathname.startsWith("/dashboard") || pathname.startsWith("/admin")) {
     const token = request.cookies.get(ACCESS_COOKIE)?.value;
 

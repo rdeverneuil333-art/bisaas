@@ -46,7 +46,7 @@
 
 @layer components {
   .page-shell {
-    @apply min-h-full bg-mesh-light dark:bg-mesh-dark;
+    @apply bg-mesh-light dark:bg-mesh-dark;
   }
 
   .card {

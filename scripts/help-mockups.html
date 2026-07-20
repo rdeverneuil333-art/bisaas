@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Segoe UI", Arial, sans-serif; background: #f8fafc; color: #0f172a; }
+    .frame { width: 1280px; margin: 0 auto 24px; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; box-shadow: 0 8px 30px rgba(15,23,42,.08); }
+    .topbar { padding: 16px 24px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; background: rgba(255,255,255,.9); }
+    .title { font-size: 20px; font-weight: 600; }
+    .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+    .chip { padding: 6px 12px; border-radius: 999px; border: 1px solid #cbd5e1; font-size: 12px; background: #fff; }
+    .chip.active { background: #1A3A6B; color: #fff; border-color: #1A3A6B; }
+    .layout { display: flex; min-height: 640px; }
+    .sidebar { width: 248px; background: linear-gradient(180deg, #0f1f3a 0%, #1A3A6B 100%); color: #fff; padding: 16px 12px; }
+    .nav-item { padding: 10px 12px; border-radius: 12px; font-size: 13px; margin-bottom: 4px; color: #cbd5e1; }
+    .nav-item.active { background: rgba(255,255,255,.12); color: #fff; font-weight: 600; }
+    .section-label { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: #94a3b8; padding: 12px 12px 6px; }
+    .main { flex: 1; padding: 20px; background: #f8fafc; }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 16px; }
+    .card h4 { font-size: 12px; color: #64748b; margin-bottom: 8px; }
+    .card .val { font-size: 28px; font-weight: 700; color: #1A3A6B; }
+    .chart { height: 180px; background: linear-gradient(180deg, #eff6ff 0%, #fff 100%); border-radius: 12px; border: 1px dashed #cbd5e1; display: flex; align-items: end; gap: 8px; padding: 16px; }
+    .bar { flex: 1; background: #3b82f6; border-radius: 6px 6px 0 0; }
+    .panel-title { font-size: 14px; font-weight: 600; margin-bottom: 12px; }
+    .metric-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .metric-tile { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; }
+    .metric-tile span { display: block; font-size: 11px; color: #64748b; }
+    .metric-tile strong { font-size: 22px; color: #1A3A6B; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #e2e8f0; padding: 8px 10px; text-align: left; }
+    th { background: #f1f5f9; }
+    .two-col { display: grid; grid-template-columns: 280px 1fr; gap: 16px; }
+    .list { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; font-size: 12px; }
+    .list div { padding: 8px 0; border-bottom: 1px solid #f1f5f9; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 10px; font-weight: 600; }
+    .alert { background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; padding: 10px 12px; border-radius: 10px; font-size: 12px; margin-bottom: 12px; }
+    .radio-row { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; margin: 10px 0; }
+  </style>
+</head>
+<body>
+  <div id="overview" class="frame">
+    <div class="topbar">
+      <div class="title">Executive Overview</div>
+      <div class="chips">
+        <span class="chip active">7D</span><span class="chip">Connector</span><span class="chip">Queue</span><span class="chip">Agent</span>
+      </div>
+    </div>
+    <div class="layout">
+      <div class="sidebar">
+        <div class="nav-item active">Overview</div>
+        <div class="section-label">Analytics</div>
+        <div class="nav-item">Live Operations</div>
+        <div class="nav-item">Agents</div>
+        <div class="nav-item">Report Builder</div>
+      </div>
+      <div class="main">
+        <div class="cards">
+          <div class="card"><h4>Total Interactions</h4><div class="val">12,480</div></div>
+          <div class="card"><h4>Service Level</h4><div class="val">84.2%</div></div>
+          <div class="card"><h4>Avg Handle Time</h4><div class="val">6m 12s</div></div>
+        </div>
+        <div class="card"><div class="panel-title">Volume trend</div><div class="chart"><div class="bar" style="height:45%"></div><div class="bar" style="height:70%"></div><div class="bar" style="height:55%"></div><div class="bar" style="height:82%"></div><div class="bar" style="height:60%"></div><div class="bar" style="height:75%"></div></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="sidebar" class="frame" style="width:280px;">
+    <div class="sidebar" style="min-height:720px; width:100%; border-radius:16px;">
+      <div style="font-weight:700;font-size:18px;margin-bottom:16px;">CCPulse</div>
+      <div class="nav-item active">Overview</div>
+      <div class="section-label">Analytics</div>
+      <div class="nav-item">Live Operations</div>
+      <div class="nav-item">Agents</div>
+      <div class="nav-item">Queues</div>
+      <div class="nav-item">Report Builder</div>
+      <div class="nav-item">Dashboard Builder</div>
+      <div class="nav-item">AI Assistant</div>
+      <div class="section-label">Dashboards</div>
+      <div class="nav-item">Queue Health Monitor</div>
+      <div class="nav-item">Wallboard</div>
+      <div class="section-label">Admin</div>
+      <div class="nav-item">Connectors</div>
+      <div class="nav-item">Users</div>
+    </div>
+  </div>
+
+  <div id="topbar-filters" class="frame" style="width:1280px;">
+    <div class="topbar">
+      <div>
+        <div class="title">Report Builder</div>
+        <div style="font-size:12px;color:#64748b;margin-top:4px;">2 filters active</div>
+      </div>
+      <div class="chips">
+        <span class="chip active">7D</span>
+        <span class="chip active">Connector ▾</span>
+        <span class="chip active">Queue ▾</span>
+        <span class="chip">Agent ▾</span>
+        <span class="chip">Channel ▾</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="report-builder" class="frame">
+    <div class="topbar"><div class="title">Report Builder</div></div>
+    <div class="main">
+      <div class="alert">Active report context: Interval-based · Real-time operational</div>
+      <div class="two-col">
+        <div class="list">
+          <strong>Templates</strong>
+          <div>Hourly Intraday Pattern</div>
+          <div>Queue SLA Compliance</div>
+          <div>Executive Summary</div>
+        </div>
+        <div>
+          <div class="panel-title">Metrics — Intraday Trends preset</div>
+          <div class="chips" style="margin-bottom:12px;"><span class="chip active">Volume Trend</span><span class="chip active">SLA Trend</span><span class="chip active">AHT Trend</span></div>
+          <div class="panel-title">Group by</div>
+          <div class="radio-row"><label>● Summary</label><label>○ Agent</label><label style="opacity:.4">○ Date</label></div>
+          <div class="panel-title">Interval</div>
+          <div class="radio-row"><label>○ 30 min</label><label>● Hour</label><label>○ Day</label><label>○ Week</label></div>
+          <div class="card" style="margin-top:12px;"><div class="panel-title">Interval trends</div><div class="chart"><div class="bar" style="height:40%;background:#1A3A6B"></div><div class="bar" style="height:65%;background:#1A3A6B"></div><div class="bar" style="height:50%;background:#2563eb"></div><div class="bar" style="height:80%;background:#2563eb"></div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="live-operations" class="frame">
+    <div class="topbar"><div class="title">Live Operations</div><span class="badge">● Live</span></div>
+    <div class="main">
+      <div class="metric-grid">
+        <div class="metric-tile"><span>Calls Offered</span><strong>342</strong></div>
+        <div class="metric-tile"><span>Queued</span><strong>18</strong></div>
+        <div class="metric-tile"><span>Service Level</span><strong>86%</strong></div>
+        <div class="metric-tile"><span>Agents Available</span><strong>24</strong></div>
+      </div>
+      <div class="two-col" style="margin-top:16px;">
+        <div class="card"><div class="panel-title">Queue status</div><table><tr><th>Queue</th><th>Waiting</th><th>SLA</th></tr><tr><td>Support</td><td>12</td><td>88%</td></tr><tr><td>Sales</td><td>6</td><td>91%</td></tr></table></div>
+        <div class="card"><div class="panel-title">Hourly volume</div><div class="chart"><div class="bar" style="height:30%"></div><div class="bar" style="height:55%"></div><div class="bar" style="height:75%"></div><div class="bar" style="height:45%"></div></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="agents" class="frame">
+    <div class="topbar"><div class="title">Agents</div></div>
+    <div class="main">
+      <div class="card">
+        <div class="panel-title">Agent leaderboard</div>
+        <table>
+          <tr><th>Agent</th><th>Interactions</th><th>AHT</th><th>CSAT</th><th>FCR</th></tr>
+          <tr><td>Alex Morgan</td><td>186</td><td>5m 48s</td><td>4.6</td><td>82%</td></tr>
+          <tr><td>Jamie Lee</td><td>172</td><td>6m 02s</td><td>4.4</td><td>79%</td></tr>
+          <tr><td>Sam Taylor</td><td>165</td><td>5m 55s</td><td>4.5</td><td>81%</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div id="admin-connectors" class="frame">
+    <div class="topbar"><div class="title">Connectors</div></div>
+    <div class="main">
+      <div class="card">
+        <div class="panel-title">Data connectors</div>
+        <table>
+          <tr><th>Name</th><th>Platform</th><th>Status</th><th>Last sync</th></tr>
+          <tr><td>Production Aircall</td><td>Aircall</td><td><span class="badge">Active</span></td><td>2 min ago</td></tr>
+          <tr><td>EU Amazon Connect</td><td>Amazon Connect</td><td><span class="badge">Active</span></td><td>15 min ago</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

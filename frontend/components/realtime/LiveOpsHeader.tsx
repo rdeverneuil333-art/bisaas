@@ -56,7 +56,7 @@ export function LiveOpsHeader({ connectionStatus, lastUpdated, onConfigure }: Pr
             className="border-white/20 bg-white/10 text-white hover:bg-white/20"
           >
             <Settings className="h-4 w-4" />
-            Configure
+            Configure Thresholds
           </Button>
         </div>
       </div>

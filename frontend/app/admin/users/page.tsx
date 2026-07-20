@@ -7,6 +7,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useRouter } from "next/navigation";
 import { DataTable } from "@/components/tables/DataTable";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { CheckboxListActions } from "@/components/ui/CheckboxListActions";
 
 type BuNode = {
   bu_id: string;
@@ -313,7 +314,15 @@ export default function UsersAdminPage() {
           <div className="w-full max-w-md rounded-xl bg-white p-6 dark:bg-slate-900" role="dialog">
             <h2 className="font-semibold">Business Units — {buModalUser.email}</h2>
             <p className="mt-1 text-xs text-slate-500">Leave all unchecked for unrestricted access.</p>
-            <div className="mt-4 max-h-64 space-y-2 overflow-y-auto">
+            <div className="mt-3 flex justify-end">
+              <CheckboxListActions
+                totalCount={allBUs.length}
+                selectedCount={selectedBuIds.length}
+                onSelectAll={() => setSelectedBuIds(allBUs.map((bu) => bu.bu_id))}
+                onUnselectAll={() => setSelectedBuIds([])}
+              />
+            </div>
+            <div className="mt-2 max-h-64 space-y-2 overflow-y-auto">
               {allBUs.map((bu) => (
                 <label key={bu.bu_id} className="flex items-center gap-2 text-sm">
                   <input

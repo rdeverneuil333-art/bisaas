@@ -11,6 +11,8 @@ from app.api.v1.routers import (
     metrics,
     queues,
     reports,
+    dashboards,
+    help,
     simulation,
     webhooks,
 )
@@ -25,6 +27,8 @@ api_v1_router.include_router(campaigns.router)
 api_v1_router.include_router(agents.router)
 api_v1_router.include_router(queues.router)
 api_v1_router.include_router(reports.router)
+api_v1_router.include_router(dashboards.router)
+api_v1_router.include_router(help.router)
 api_v1_router.include_router(interactions.router)
 api_v1_router.include_router(admin.router)
 api_v1_router.include_router(ai_query.router)

@@ -12,6 +12,7 @@ import { TeamQueueStackedChart } from "@/components/realtime/TeamQueueStackedCha
 import { HourlyVolumeChart } from "@/components/realtime/HourlyVolumeChart";
 import { HoursBreakdownPanel } from "@/components/realtime/HoursBreakdownPanel";
 import { MetricThresholdPanel } from "@/components/realtime/MetricThresholdPanel";
+import { CheckboxListActions } from "@/components/ui/CheckboxListActions";
 import { X } from "lucide-react";
 import { useRealtimeDashboard } from "@/hooks/useRealtimeDashboard";
 import { useRealtimeMetricAlerts } from "@/hooks/useRealtimeMetricAlerts";
@@ -32,6 +33,7 @@ import { apiClient } from "@/services/apiClient";
 import { cn } from "@/lib/utils";
 import { mapKpisToLiveMetrics, type SnapshotKpis } from "@/lib/realtimeKpis";
 import type { HoursBreakdown, SlaBands } from "@/stores/realtimeStore";
+import { REALTIME_METRIC_DEFINITIONS } from "@/lib/realtimeMetricDefinitions";
 import {
   normalizeThresholdConfig,
   thresholdStorageKey,
@@ -42,33 +44,10 @@ import {
 const VISIBILITY_KEY = "ccpulse_live_metric_visibility";
 const ORDER_KEY = "ccpulse_live_metric_order";
 
+const METRIC_DEFINITIONS = REALTIME_METRIC_DEFINITIONS;
+
 const AGENT_TOOLTIP =
   "Approximated from recent interaction data. Accurate agent state requires a live CCaaS connector.";
-
-type MetricDef = {
-  key: string;
-  label: string;
-  group: string;
-};
-
-const METRIC_DEFINITIONS: MetricDef[] = [
-  { key: "calls_offered", label: "Calls Offered", group: "Volume" },
-  { key: "calls_answered", label: "Calls Answered", group: "Volume" },
-  { key: "calls_active", label: "Active", group: "Volume" },
-  { key: "queued_now", label: "Queued", group: "Volume" },
-  { key: "calls_today", label: "All Today", group: "Volume" },
-  { key: "true_abandon_rate", label: "True Abandon Rate", group: "Abandonment" },
-  { key: "true_abandoned", label: "True Abandoned", group: "Abandonment" },
-  { key: "short_abandoned", label: "Short Abandoned", group: "Abandonment" },
-  { key: "max_abandon_wait", label: "Max Abandon Wait", group: "Abandonment" },
-  { key: "avg_handle_time_today", label: "Avg Handle Time", group: "Speed and Efficiency" },
-  { key: "avg_speed_of_answer", label: "Avg Speed of Answer", group: "Speed and Efficiency" },
-  { key: "service_level_realtime", label: "Service Level", group: "Service Level" },
-  { key: "agents_enabled", label: "Enabled", group: "Agents" },
-  { key: "agents_available", label: "Available", group: "Agents" },
-  { key: "agents_occupied_approx", label: "Active", group: "Agents" },
-  { key: "agents_in_acw_approx", label: "Not Available", group: "Agents" },
-];
 
 const DEFAULT_ORDER = METRIC_DEFINITIONS.map((m) => m.key);
 
@@ -200,6 +179,31 @@ export default function LiveOperationsPage() {
       ...prev,
       [key]: !(prev[key] ?? true),
     }));
+  };
+
+  const visibleMetricCount = useMemo(
+    () => METRIC_DEFINITIONS.filter((metric) => visibility[metric.key] ?? true).length,
+    [visibility]
+  );
+
+  const selectAllVisibility = () => {
+    setStoredVisibility((prev) => {
+      const next = { ...DEFAULT_VISIBILITY, ...prev };
+      for (const metric of METRIC_DEFINITIONS) {
+        next[metric.key] = true;
+      }
+      return next;
+    });
+  };
+
+  const unselectAllVisibility = () => {
+    setStoredVisibility((prev) => {
+      const next = { ...DEFAULT_VISIBILITY, ...prev };
+      for (const metric of METRIC_DEFINITIONS) {
+        next[metric.key] = false;
+      }
+      return next;
+    });
   };
 
   const saveSlaSettings = useCallback(
@@ -377,7 +381,7 @@ export default function LiveOperationsPage() {
               density="dense"
             />
           ) : (
-            <p className="text-sm text-slate-500">No agent metrics visible. Use Configure to enable tiles.</p>
+            <p className="text-sm text-slate-500">No agent metrics visible. Use Configure Thresholds to enable tiles.</p>
           )}
           <AgentPresenceTable agents={agentsPresence} />
         </div>
@@ -511,6 +515,13 @@ export default function LiveOperationsPage() {
             </div>
             {configTab === "visibility" ? (
               <div className="mt-6 space-y-3">
+                <CheckboxListActions
+                  totalCount={METRIC_DEFINITIONS.length}
+                  selectedCount={visibleMetricCount}
+                  onSelectAll={selectAllVisibility}
+                  onUnselectAll={unselectAllVisibility}
+                  size="sm"
+                />
                 {METRIC_DEFINITIONS.map((metric) => (
                   <label key={metric.key} className="flex cursor-pointer items-center justify-between gap-3">
                     <span className="text-sm">{metric.label}</span>

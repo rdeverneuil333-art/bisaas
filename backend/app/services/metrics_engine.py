@@ -10,7 +10,7 @@ from sqlalchemy import Float, Integer, and_, cast, case, func, literal, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Campaign, Disposition, Interaction, MetricsCache, Queue, User as UserModel
+from app.db.models import Campaign, Disposition, Interaction, MetricsCache, Queue, Tenant, User as UserModel
 from app.services.bu_access_service import BUAccessService
 
 
@@ -93,6 +93,13 @@ class MetricsEngine:
         ids = [str(x) for x in self._bu.get_user_bu_ids(user)]
         ids.sort()
         return {"bu_mode": "restricted", "bu_ids": ids}
+
+    async def _tenant_short_abandon_seconds(self, tenant_id: uuid.UUID) -> int:
+        row = await self.session.execute(select(Tenant.settings).where(Tenant.tenant_id == tenant_id))
+        settings = row.scalar_one_or_none() or {}
+        if not isinstance(settings, dict):
+            return 10
+        return int(settings.get("short_abandon_seconds") or 10)
 
     async def _apply_bu(self, stmt, user: UserModel | None, model) -> Any:
         if user is None:
@@ -265,7 +272,13 @@ class MetricsEngine:
                 half_hour_slot = cast(minute / 30, Integer)
                 offset_mins = half_hour_slot * 30
                 return func.date_trunc("hour", Interaction.started_at) + func.make_interval(
-                    mins=offset_mins
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    offset_mins,
+                    0,
                 )
             if interval == "hour":
                 return func.date_trunc("hour", Interaction.started_at)
@@ -552,6 +565,21 @@ class MetricsEngine:
         if metric_name == "voicemail_count":
             return float(voicemail_count)
 
+        if metric_name == "voicemail_rate":
+            if total_interactions == 0:
+                return 0.0
+            return self._round_rate(float(voicemail_count) / float(total_interactions) * 100.0)
+
+        if metric_name == "unanswered_count":
+            stmt = select(func.count(literal(1))).select_from(Interaction).where(
+                *preds,
+                Interaction.direction == "inbound",
+                Interaction.answered_at.is_(None),
+            )
+            if user is not None:
+                stmt = await self._bu.apply_bu_filter(stmt, user, Interaction, self.session)
+            return float(await self._scalar(stmt))
+
         if metric_name == "repeat_contact_count":
             return float(repeat_contact_count)
 
@@ -559,6 +587,89 @@ class MetricsEngine:
             if total_interactions == 0:
                 return 0.0
             return self._round_rate(float(repeat_contact_count) / float(total_interactions) * 100.0)
+
+        short_abandon_threshold = await self._tenant_short_abandon_seconds(tenant_id)
+        short_abandon_cond = and_(
+            Interaction.abandoned.is_(True),
+            Interaction.queue_time_seconds.isnot(None),
+            Interaction.queue_time_seconds <= short_abandon_threshold,
+        )
+        true_abandon_cond = and_(
+            Interaction.abandoned.is_(True),
+            Interaction.queue_time_seconds.isnot(None),
+            Interaction.queue_time_seconds > short_abandon_threshold,
+        )
+
+        if metric_name == "short_abandoned_count":
+            stmt = select(func.count(literal(1))).where(*preds, short_abandon_cond)
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            return float(await self._scalar(stmt))
+
+        if metric_name == "true_abandoned_count":
+            stmt = select(func.count(literal(1))).where(*preds, true_abandon_cond)
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            return float(await self._scalar(stmt))
+
+        if metric_name == "true_abandon_rate":
+            short_stmt = select(func.count(literal(1))).where(*preds, short_abandon_cond)
+            true_stmt = select(func.count(literal(1))).where(*preds, true_abandon_cond)
+            short_stmt = await self._apply_bu(short_stmt, user, Interaction)
+            true_stmt = await self._apply_bu(true_stmt, user, Interaction)
+            short_count = int(await self._scalar(short_stmt))
+            true_count = int(await self._scalar(true_stmt))
+            denominator = max(total_interactions - short_count, 0)
+            if denominator == 0:
+                return 0.0
+            return self._round_rate(float(true_count) / float(denominator) * 100.0)
+
+        if metric_name == "max_abandon_wait":
+            stmt = select(func.max(Interaction.queue_time_seconds)).where(*preds, true_abandon_cond)
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            value = await self._scalar_one_or_none(stmt)
+            return float(value or 0.0)
+
+        if metric_name == "unique_agent_count":
+            stmt = select(func.count(func.distinct(Interaction.agent_id))).where(*preds, Interaction.agent_id.isnot(None))
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            return float(await self._scalar(stmt))
+
+        if metric_name == "avg_interactions_per_agent":
+            unique_stmt = select(func.count(func.distinct(Interaction.agent_id))).where(*preds, Interaction.agent_id.isnot(None))
+            unique_stmt = await self._apply_bu(unique_stmt, user, Interaction)
+            unique_agents = int(await self._scalar(unique_stmt))
+            if unique_agents == 0:
+                return 0.0
+            return self._round_rate(float(total_interactions) / float(unique_agents))
+
+        if metric_name in ("voice_count", "chat_count", "email_count", "sms_count"):
+            channel = metric_name.replace("_count", "")
+            stmt = select(func.count(literal(1))).where(*preds, Interaction.channel == channel)
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            return float(await self._scalar(stmt))
+
+        if metric_name == "channel_distribution":
+            stmt = (
+                select(Interaction.channel.label("channel"), func.count(literal(1)).label("count"))
+                .where(*preds, Interaction.channel.isnot(None))
+                .group_by(Interaction.channel)
+                .order_by(func.count(literal(1)).desc())
+            )
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            rows = (await self.session.execute(stmt)).all()
+            return [
+                {"label": str(row.channel or "Unknown").title(), "value": int(row.count)}
+                for row in rows
+            ]
+
+        if metric_name == "csat_response_count":
+            stmt = select(func.count(literal(1))).where(*preds, Interaction.csat_score.isnot(None))
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            return float(await self._scalar(stmt))
+
+        if metric_name == "nps_response_count":
+            stmt = select(func.count(literal(1))).where(*preds, Interaction.nps_score.isnot(None))
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            return float(await self._scalar(stmt))
 
         # Time metrics — AHT = talk + hold + wrap on completed (ended) interactions only
         if metric_name == "avg_handle_time":
@@ -887,7 +998,15 @@ class MetricsEngine:
             return self._round_rate(float(responded) / float(completed_count) * 100.0)
 
         # Time series metrics
-        if metric_name in ("volume_trend", "aht_trend", "abandon_rate_trend", "sla_trend", "csat_trend", "fcr_trend"):
+        if metric_name in (
+            "volume_trend",
+            "aht_trend",
+            "abandon_rate_trend",
+            "sla_trend",
+            "csat_trend",
+            "fcr_trend",
+            "repeat_contact_rate_trend",
+        ):
             series_group_by = self._resolve_series_group_by(filters)
             interval = self._resolve_trend_interval(filters)
             if interval not in ("hour", "day", "week", "30min"):
@@ -998,6 +1117,28 @@ class MetricsEngine:
                 rows = (await self.session.execute(join_stmt)).all()
                 return {"interval": interval, "buckets": [{"key": str(k), "value": self._round_rate(float(v or 0.0))} for k, v in rows]}
 
+            if metric_name == "repeat_contact_rate_trend":
+                total_b_stmt = select(bucket.label("bucket"), func.count(literal(1)).label("total")).where(*preds).group_by(bucket)
+                repeat_b_stmt = (
+                    select(bucket.label("bucket"), func.count(literal(1)).label("repeat_count"))
+                    .where(*preds, Interaction.repeat_contact.is_(True))
+                    .group_by(bucket)
+                )
+                total_b_stmt = await self._apply_bu(total_b_stmt, user, Interaction)
+                repeat_b_stmt = await self._apply_bu(repeat_b_stmt, user, Interaction)
+                total_b = total_b_stmt.subquery()
+                repeat_b = repeat_b_stmt.subquery()
+                join_stmt = (
+                    select(
+                        total_b.c.bucket,
+                        (cast(repeat_b.c.repeat_count, Float) / cast(total_b.c.total, Float) * 100.0).label("value"),
+                    )
+                    .select_from(total_b.outerjoin(repeat_b, repeat_b.c.bucket == total_b.c.bucket))
+                    .order_by(total_b.c.bucket)
+                )
+                rows = (await self.session.execute(join_stmt)).all()
+                return {"interval": interval, "buckets": [{"key": str(k), "value": self._round_rate(float(v or 0.0))} for k, v in rows]}
+
             # csat_trend
             stmt = (
                 select(bucket.label("bucket"), func.avg(Interaction.csat_score).label("value"))
@@ -1008,6 +1149,54 @@ class MetricsEngine:
             stmt = await self._apply_bu(stmt, user, Interaction)
             rows = (await self.session.execute(stmt)).all()
             return {"interval": interval, "buckets": [{"key": str(k), "value": float(v or 0.0)} for k, v in rows]}
+
+        if metric_name == "repeat_contact_by_queue":
+            stmt = (
+                select(
+                    Interaction.queue_id.label("queue_id"),
+                    func.max(Interaction.queue_name).label("queue_name"),
+                    func.count(literal(1)).label("total"),
+                    func.sum(case((Interaction.repeat_contact.is_(True), 1), else_=0)).label("repeat_count"),
+                )
+                .where(*preds, Interaction.queue_id.isnot(None))
+                .group_by(Interaction.queue_id)
+                .order_by(func.sum(case((Interaction.repeat_contact.is_(True), 1), else_=0)).desc())
+                .limit(10)
+            )
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            rows = (await self.session.execute(stmt)).all()
+            return [
+                {
+                    "label": str(row.queue_name or row.queue_id or "Unknown"),
+                    "count": int(row.repeat_count or 0),
+                    "rate": self._round_rate(float(row.repeat_count or 0) / float(row.total or 1) * 100.0),
+                }
+                for row in rows
+                if int(row.repeat_count or 0) > 0
+            ]
+
+        if metric_name == "repeat_contact_by_channel":
+            stmt = (
+                select(
+                    Interaction.channel.label("channel"),
+                    func.count(literal(1)).label("total"),
+                    func.sum(case((Interaction.repeat_contact.is_(True), 1), else_=0)).label("repeat_count"),
+                )
+                .where(*preds, Interaction.channel.isnot(None))
+                .group_by(Interaction.channel)
+                .order_by(func.sum(case((Interaction.repeat_contact.is_(True), 1), else_=0)).desc())
+            )
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            rows = (await self.session.execute(stmt)).all()
+            return [
+                {
+                    "label": str(row.channel or "Unknown").title(),
+                    "count": int(row.repeat_count or 0),
+                    "rate": self._round_rate(float(row.repeat_count or 0) / float(row.total or 1) * 100.0),
+                }
+                for row in rows
+                if int(row.repeat_count or 0) > 0
+            ]
 
         if metric_name == "disposition_distribution":
             stmt = (

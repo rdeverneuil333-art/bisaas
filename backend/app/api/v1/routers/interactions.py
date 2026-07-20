@@ -47,6 +47,7 @@ async def list_interactions(
     abandoned: Optional[bool] = Query(default=None),
     transferred: Optional[bool] = Query(default=None),
     fcr: Optional[bool] = Query(default=None),
+    repeat_contact: Optional[bool] = Query(default=None),
     user: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
     session: AsyncSession = Depends(get_session),
 ) -> Dict[str, Any]:
@@ -67,6 +68,8 @@ async def list_interactions(
         preds.append(Interaction.transferred == transferred)
     if fcr is not None:
         preds.append(Interaction.fcr == fcr)
+    if repeat_contact is not None:
+        preds.append(Interaction.repeat_contact == repeat_contact)
 
     order_started_at_desc = Interaction.started_at.desc()
     # Cursor: we page by (started_at desc, interaction_id desc).

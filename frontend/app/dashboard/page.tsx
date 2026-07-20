@@ -17,7 +17,9 @@ import {
 } from "@/hooks/useMetrics";
 import { KPI_THRESHOLDS, percentChange, trendDirection } from "@/lib/periodCompare";
 import { SectionHeader } from "@/components/ui/SectionHeader";
+import { DateRangePicker } from "@/components/layout/DateRangePicker";
 import { formatDuration } from "@/lib/utils";
+import { CalendarRange } from "lucide-react";
 
 type AgentRow = Record<string, unknown>;
 
@@ -103,6 +105,27 @@ export default function ExecutiveOverviewPage() {
 
   return (
     <div className="space-y-6">
+      <section
+        aria-label="Reporting period"
+        className="card flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between md:p-5"
+      >
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-800/60 dark:text-accent">
+            <CalendarRange className="h-[18px] w-[18px]" aria-hidden />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Reporting period</h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Snapshot for <span className="font-medium text-slate-700 dark:text-slate-300">{subtitle}</span>.
+              KPI trends compare against the prior equivalent period.
+            </p>
+          </div>
+        </div>
+        <div className="shrink-0">
+          <DateRangePicker />
+        </div>
+      </section>
+
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
         {kpiDefs.map(({ key, title, unit }) => {
           const { trend, trendDirection: dir } = kpiTrend(key, kpis, prevKpis);

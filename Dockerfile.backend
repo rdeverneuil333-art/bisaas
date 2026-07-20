@@ -18,6 +18,10 @@ ENV PYTHONPATH=/app/backend
 
 RUN useradd --create-home --shell /bin/bash appuser
 
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 libffi-dev shared-mime-info \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=builder /wheels /wheels
 COPY requirements.txt /wheels/requirements.txt
 
@@ -25,6 +29,7 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels -r /wheels/requir
   && rm -rf /wheels
 
 COPY backend /app/backend
+COPY frontend/public/help /app/backend/static/help
 COPY schema.sql /app/schema.sql
 
 # Healthcheck and readiness endpoints exist in app.main.

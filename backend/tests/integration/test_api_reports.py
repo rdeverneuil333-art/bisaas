@@ -36,8 +36,37 @@ async def _run_report(client, token: str, report_id: str) -> dict:
 
 
 @pytest.mark.anyio
+async def test_report_view_endpoint(client, seeded_tenant):
+    token = await _analyst_token(client, seeded_tenant)
+    report_id = await _create_report(
+        client,
+        token,
+        "View Test",
+        {
+            "metrics": ["total_interactions"],
+            "group_by": "summary",
+            "date_range": {
+                "date_from": "2026-03-01T00:00:00+00:00",
+                "date_to": "2026-03-31T23:59:59+00:00",
+            },
+            "display_mode": "both",
+        },
+    )
+    res = await client.get(
+        f"/api/v1/reports/{report_id}/view",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["report_id"] == report_id
+    assert body["name"] == "View Test"
+    assert "data" in body
+    assert "chart_config" in body
+    assert body["config"]["display_mode"] == "both"
+
+
+@pytest.mark.anyio
 async def test_report_chart_line_by_date(client, seeded_tenant, test_db):
-    tenant_id = seeded_tenant["tenant_id"]
     connector_id = seeded_tenant["connector_id"]
     queue_id = seeded_tenant["queue_external_id"]
     base = datetime(2026, 3, 17, 12, 0, tzinfo=timezone.utc)

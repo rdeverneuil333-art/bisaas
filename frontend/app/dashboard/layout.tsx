@@ -7,14 +7,26 @@ import { TopBar } from "@/components/layout/TopBar";
 import { OnboardingScreen } from "@/components/onboarding/OnboardingScreen";
 import { useAuthStore } from "@/stores/authStore";
 import { useTenantStore } from "@/stores/tenantStore";
+import { useUiStore } from "@/stores/uiStore";
 import { apiClient } from "@/services/apiClient";
+import { cn } from "@/lib/utils";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const accessToken = useAuthStore((s) => s.accessToken);
   const user = useAuthStore((s) => s.user);
+  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const { tenant, connectors, setTenant, setConnectors, setAgents, setQueues, hasActiveConnectors } = useTenantStore();
   const [connectorsLoaded, setConnectorsLoaded] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.documentElement.style.overflow = "";
+      document.body.style.overflow = "";
+    };
+  }, []);
 
   useEffect(() => {
     if (!accessToken) {
@@ -76,11 +88,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const showOnboarding = connectorsLoaded && (connectors.length === 0 || !hasActiveConnectors());
 
   return (
-    <div className="flex min-h-screen bg-slate-100 dark:bg-brand-950">
+    <div className="h-screen overflow-hidden bg-slate-100 dark:bg-brand-950">
       <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div
+        className={cn(
+          "flex h-screen min-h-0 min-w-0 flex-col overflow-hidden transition-[padding] duration-300",
+          sidebarOpen ? "pl-64" : "pl-[72px]"
+        )}
+      >
         <TopBar />
-        <main className="page-shell flex-1 overflow-auto px-5 py-6 md:px-8 md:py-8">
+        <main className="page-shell min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-5 py-6 md:px-8 md:py-8">
           <div className="animate-slide-up mx-auto max-w-[1600px]">
             {showOnboarding ? (
               <OnboardingScreen tenantName={tenant?.name ?? "CCaaS Analytics"} />

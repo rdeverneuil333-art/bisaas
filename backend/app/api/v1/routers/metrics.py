@@ -187,6 +187,7 @@ async def trend(
             "sla": "sla_trend",
             "csat": "csat_trend",
             "fcr": "fcr_trend",
+            "repeat_contact": "repeat_contact_rate_trend",
         }.get(metric, "volume_trend"),
         user.tenant_id,
         filters,
@@ -258,6 +259,10 @@ async def customer_experience(
         "nps_detractors": int(await engine.compute("nps_detractors", user.tenant_id, filters, user=user)),
         "fcr_rate": await engine.compute("fcr_rate", user.tenant_id, filters, user=user),
         "survey_response_rate": await engine.compute("survey_response_rate", user.tenant_id, filters, user=user),
+        "repeat_contact_count": int(await engine.compute("repeat_contact_count", user.tenant_id, filters, user=user)),
+        "repeat_contact_rate": await engine.compute("repeat_contact_rate", user.tenant_id, filters, user=user),
+        "repeat_by_queue": await engine.compute("repeat_contact_by_queue", user.tenant_id, filters, user=user),
+        "repeat_by_channel": await engine.compute("repeat_contact_by_channel", user.tenant_id, filters, user=user),
         "csat_distribution": csat_distribution,
         "nps_breakdown": {
             "promoter_pct": promoter_pct,

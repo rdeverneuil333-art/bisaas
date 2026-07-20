@@ -3,24 +3,52 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
-import { Trash2 } from "lucide-react";
-import { DataTable } from "@/components/tables/DataTable";
+import { Trash2, ExternalLink } from "lucide-react";
 import { ErrorCard } from "@/components/ui/ErrorCard";
-import { ReportChartCard } from "@/components/reports/ReportChartCard";
+import { ReportResultsPanel } from "@/components/reports/ReportResultsPanel";
 import type {
   ChartConfig,
   MetricCatalogResponse,
   ReportConfig,
+  ReportDisplayMode,
   ReportFilters,
   ReportSchedule,
   ReportTemplate,
+  TrendInterval,
 } from "@/types/reports";
 import { useUiStore } from "@/stores/uiStore";
+import type { DateRange } from "@/stores/uiStore";
 import { apiClient } from "@/services/apiClient";
 import { Button } from "@/components/ui/Button";
-import { SectionHeader } from "@/components/ui/SectionHeader";
+import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
+import { DateRangeSelector } from "@/components/layout/DateRangeSelector";
+import { MetricPickerPanel } from "@/components/metrics/MetricPickerPanel";
+import { dateRangeFromReportConfig, formatDateRangeLabel } from "@/lib/dateRangeUtils";
+import {
+  downloadReportExport,
+  metricMapsFromCatalog,
+} from "@/lib/reportUtils";
+import {
+  filterCompatibleGroupByOptions,
+  hasIntervalMetrics,
+  hasTrendMetrics,
+  validateReportSelection,
+} from "@/lib/metricCompatibility";
+import {
+  CheckboxListActions,
+  countSelected,
+  mergeSelections,
+  removeSelections,
+} from "@/components/ui/CheckboxListActions";
+import { isAxiosError } from "axios";
 
 const CHANNELS = ["voice", "chat", "email", "sms"];
+
+const DISPLAY_MODE_OPTIONS: { id: ReportDisplayMode; label: string; description: string }[] = [
+  { id: "table", label: "Table", description: "Show tabular data only" },
+  { id: "chart", label: "Chart", description: "Show chart visualization only" },
+  { id: "both", label: "Both", description: "Show chart and table together" },
+];
 
 const DEFAULT_SCHEDULE: ReportSchedule = {
   enabled: false,
@@ -47,12 +75,15 @@ function reportConfig(
   groupBy: string,
   dateRange: { from: string; to: string },
   filters: ReportFilters,
-  comparePrevious: boolean
+  comparePrevious: boolean,
+  trendInterval: TrendInterval,
+  displayMode: ReportDisplayMode
 ): ReportConfig {
   const config: ReportConfig = {
     metrics,
     group_by: groupBy === "summary" ? null : groupBy,
     date_range: { date_from: dateRange.from, date_to: dateRange.to },
+    display_mode: displayMode,
     filters: {
       agent_ids: filters.agent_ids?.length ? filters.agent_ids : undefined,
       queue_ids: filters.queue_ids?.length ? filters.queue_ids : undefined,
@@ -64,7 +95,29 @@ function reportConfig(
   if (comparePrevious) {
     config.compare_previous = true;
   }
+  if (trendInterval) {
+    config.trend_interval = trendInterval;
+  }
   return config;
+}
+
+function formatReportError(error: unknown): string {
+  if (isAxiosError(error)) {
+    const detail = error.response?.data?.detail;
+    if (detail && typeof detail === "object" && "issues" in detail) {
+      const issues = (detail as { issues?: { explanation?: string }[] }).issues ?? [];
+      if (issues.length > 0) {
+        return issues.map((issue) => issue.explanation).filter(Boolean).join(" ");
+      }
+      if ("message" in detail && typeof detail.message === "string") {
+        return detail.message;
+      }
+    }
+    if (typeof detail === "string") {
+      return detail;
+    }
+  }
+  return error instanceof Error ? error.message : "Request failed";
 }
 
 function toggleFilterValue(list: string[] | undefined, value: string, checked: boolean): string[] {
@@ -77,12 +130,14 @@ function toggleFilterValue(list: string[] | undefined, value: string, checked: b
 
 export default function ReportsPage() {
   const setPageTitle = useUiStore((s) => s.setPageTitle);
-  const dateRange = useUiStore((s) => s.dateRange);
+  const globalDateRange = useUiStore((s) => s.dateRange);
   const globalFilters = useUiStore((s) => s.selectedFilters);
   const qc = useQueryClient();
 
   const [metrics, setMetrics] = useState<string[]>([]);
   const [groupBy, setGroupBy] = useState("agent");
+  const [reportDateRange, setReportDateRange] = useState<DateRange>(() => globalDateRange);
+  const [trendInterval, setTrendInterval] = useState<TrendInterval>("hour");
   const [reportName, setReportName] = useState("");
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [preview, setPreview] = useState<Record<string, unknown>[]>([]);
@@ -92,10 +147,10 @@ export default function ReportsPage() {
   const [running, setRunning] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [comparePrevious, setComparePrevious] = useState(false);
+  const [displayMode, setDisplayMode] = useState<ReportDisplayMode>("both");
   const [reportFilters, setReportFilters] = useState<ReportFilters>({});
   const [schedule, setSchedule] = useState<ReportSchedule>(DEFAULT_SCHEDULE);
   const [recipientInput, setRecipientInput] = useState("");
-  const [metricSearch, setMetricSearch] = useState("");
 
   const { data: catalog } = useQuery({
     queryKey: ["metrics-catalog"],
@@ -155,30 +210,50 @@ export default function ReportsPage() {
     },
   });
 
-  const metricLabelById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const category of catalog?.categories ?? []) {
-      for (const metric of category.metrics) {
-        map.set(metric.id, metric.label);
-      }
-    }
-    return map;
-  }, [catalog]);
+  const metricMaps = useMemo(
+    () => metricMapsFromCatalog(catalog?.categories),
+    [catalog]
+  );
 
-  const filteredCategories = useMemo(() => {
-    const query = metricSearch.trim().toLowerCase();
-    if (!catalog) return [];
-    if (!query) return catalog.categories;
-    return catalog.categories
-      .map((category) => ({
-        ...category,
-        metrics: category.metrics.filter(
-          (metric) =>
-            metric.id.toLowerCase().includes(query) || metric.label.toLowerCase().includes(query)
-        ),
-      }))
-      .filter((category) => category.metrics.length > 0);
-  }, [catalog, metricSearch]);
+  const compatibilityIssues = useMemo(
+    () => (metrics.length === 0 ? [] : validateReportSelection(metrics, groupBy, catalog)),
+    [metrics, groupBy, catalog]
+  );
+
+  const allowedGroupBys = useMemo(
+    () => filterCompatibleGroupByOptions(metrics, catalog),
+    [metrics, catalog]
+  );
+
+  const hasCompatibilityErrors = compatibilityIssues.length > 0;
+
+  const showIntervalControl = useMemo(
+    () => hasIntervalMetrics(metrics, catalog) && groupBy === "summary",
+    [metrics, catalog, groupBy]
+  );
+
+  const intervalOptions = catalog?.trend_interval_options ?? [
+    { id: "30min" as const, label: "30 minutes" },
+    { id: "hour" as const, label: "Hour" },
+    { id: "day" as const, label: "Day" },
+    { id: "week" as const, label: "Week" },
+  ];
+
+  useEffect(() => {
+    if (!allowedGroupBys || metrics.length === 0) return;
+    if (!allowedGroupBys.has(groupBy)) {
+      const fallback = allowedGroupBys.has("summary")
+        ? "summary"
+        : [...allowedGroupBys][0] ?? "summary";
+      setGroupBy(fallback);
+    }
+  }, [allowedGroupBys, groupBy, metrics.length]);
+
+  useEffect(() => {
+    if (hasIntervalMetrics(metrics, catalog) && comparePrevious) {
+      setComparePrevious(false);
+    }
+  }, [metrics, catalog, comparePrevious]);
 
   useEffect(() => setPageTitle("Report Builder"), [setPageTitle]);
 
@@ -203,6 +278,8 @@ export default function ReportsPage() {
     setReportName(template.name);
     setMetrics(template.config.metrics ?? []);
     setGroupBy(template.config.group_by == null ? "summary" : (template.config.group_by ?? "agent"));
+    setTrendInterval(template.config.trend_interval ?? "hour");
+    setDisplayMode(template.config.display_mode ?? "both");
     resetPreview();
     toast.success(`Loaded template: ${template.name}`);
   };
@@ -214,6 +291,13 @@ export default function ReportsPage() {
       setReportName(data.name);
       setMetrics(data.config?.metrics ?? []);
       setGroupBy(data.config?.group_by == null ? "summary" : (data.config?.group_by ?? "agent"));
+      setTrendInterval(data.config?.trend_interval ?? "hour");
+      setDisplayMode(data.config?.display_mode ?? "both");
+      if (data.config?.date_range?.date_from && data.config?.date_range?.date_to) {
+        setReportDateRange(
+          dateRangeFromReportConfig(data.config.date_range.date_from, data.config.date_range.date_to)
+        );
+      }
       setReportFilters(data.config?.filters ?? {});
       setComparePrevious(Boolean(data.config?.compare_previous));
       setSchedule({ ...DEFAULT_SCHEDULE, ...(data.schedule ?? {}) });
@@ -234,6 +318,9 @@ export default function ReportsPage() {
         setReportName("");
         setMetrics([]);
         setGroupBy("agent");
+        setTrendInterval("hour");
+        setDisplayMode("both");
+        setReportDateRange(globalDateRange);
         setReportFilters({});
         setComparePrevious(false);
         setSchedule(DEFAULT_SCHEDULE);
@@ -255,7 +342,15 @@ export default function ReportsPage() {
       .filter(Boolean);
     return {
       name: reportName || "Untitled Report",
-      config: reportConfig(metrics, groupBy, dateRange, reportFilters, comparePrevious),
+      config: reportConfig(
+        metrics,
+        groupBy,
+        { from: reportDateRange.from, to: reportDateRange.to },
+        reportFilters,
+        comparePrevious,
+        trendInterval,
+        displayMode
+      ),
       schedule: {
         ...schedule,
         recipients,
@@ -284,6 +379,10 @@ export default function ReportsPage() {
       toast.error("Select at least one metric.");
       return;
     }
+    if (hasCompatibilityErrors) {
+      toast.error("Resolve incompatible metric selections before running the report.");
+      return;
+    }
     setRunning(true);
     setRunError(null);
     setChartConfig(null);
@@ -296,7 +395,7 @@ export default function ReportsPage() {
       setHasRun(true);
       toast.success("Report preview ready.");
     } catch (e) {
-      setRunError(e instanceof Error ? e.message : "Failed to run report");
+      setRunError(formatReportError(e));
       setPreview([]);
       setChartConfig(null);
       setHasRun(false);
@@ -306,32 +405,35 @@ export default function ReportsPage() {
   };
 
   const saveReport = async () => {
+    if (hasCompatibilityErrors) {
+      toast.error("Resolve incompatible metric selections before saving.");
+      return;
+    }
     try {
       await ensureReportId();
       toast.success("Report saved.");
       void qc.invalidateQueries({ queryKey: ["saved-reports"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not save report");
+      toast.error(formatReportError(e));
     }
   };
 
   const exportReport = async (format: "csv" | "xlsx" | "pdf") => {
     try {
       const id = await ensureReportId();
-      const res = await apiClient.get(`/reports/${id}/export`, {
-        params: { format },
-        responseType: "blob",
-      });
-      const blob = res.data as Blob;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${reportName || "report"}.${format}`;
-      a.click();
-      URL.revokeObjectURL(url);
+      await downloadReportExport(id, reportName || "report", format);
       toast.success(`Exported as ${format.toUpperCase()}`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Export failed");
+    }
+  };
+
+  const openReportInTab = async () => {
+    try {
+      const id = selectedReportId ?? (await ensureReportId());
+      window.open(`/reports/${id}`, "_blank", "noopener,noreferrer");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not open report view");
     }
   };
 
@@ -340,29 +442,52 @@ export default function ReportsPage() {
     options: FilterOption[],
     key: keyof ReportFilters,
     selected: string[] | undefined
-  ) => (
-    <div>
-      <p className="text-xs font-semibold uppercase text-slate-500">{title}</p>
-      <div className="mt-1 flex max-h-28 flex-wrap gap-2 overflow-y-auto">
-        {options.length === 0 && <span className="text-xs text-slate-400">None available</span>}
-        {options.map((option) => (
-          <label key={option.id} className="flex items-center gap-1 text-sm">
-            <input
-              type="checkbox"
-              checked={(selected ?? []).includes(option.id)}
-              onChange={(e) =>
-                setReportFilters((prev) => ({
-                  ...prev,
-                  [key]: toggleFilterValue(prev[key], option.id, e.target.checked),
-                }))
-              }
-            />
-            {option.label}
-          </label>
-        ))}
+  ) => {
+    const optionIds = options.map((option) => option.id);
+    const selectedIds = selected ?? [];
+
+    return (
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-semibold uppercase text-slate-500">{title}</p>
+          <CheckboxListActions
+            totalCount={options.length}
+            selectedCount={countSelected(selectedIds, optionIds)}
+            onSelectAll={() =>
+              setReportFilters((prev) => ({
+                ...prev,
+                [key]: mergeSelections(selectedIds, optionIds),
+              }))
+            }
+            onUnselectAll={() =>
+              setReportFilters((prev) => ({
+                ...prev,
+                [key]: removeSelections(selectedIds, optionIds),
+              }))
+            }
+          />
+        </div>
+        <div className="mt-1 flex max-h-28 flex-wrap gap-2 overflow-y-auto">
+          {options.length === 0 && <span className="text-xs text-slate-400">None available</span>}
+          {options.map((option) => (
+            <label key={option.id} className="flex items-center gap-1 text-sm">
+              <input
+                type="checkbox"
+                checked={selectedIds.includes(option.id)}
+                onChange={(e) =>
+                  setReportFilters((prev) => ({
+                    ...prev,
+                    [key]: toggleFilterValue(prev[key], option.id, e.target.checked),
+                  }))
+                }
+              />
+              {option.label}
+            </label>
+          ))}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   if (isError) {
     return (
@@ -375,8 +500,7 @@ export default function ReportsPage() {
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
       <aside className="w-full shrink-0 space-y-4 lg:w-64">
-        <div className="card card-padding">
-          <h3 className="section-title text-base">Report Templates</h3>
+        <CollapsibleSection id="templates" title="Report Templates" defaultExpanded>
           <ul className="max-h-56 space-y-2 overflow-y-auto text-sm">
             {templates.map((template) => (
               <li key={template.template_id}>
@@ -392,9 +516,8 @@ export default function ReportsPage() {
             ))}
             {templates.length === 0 && <li className="text-slate-500">Loading templates…</li>}
           </ul>
-        </div>
-        <div className="card card-padding">
-          <h3 className="section-title text-base">Saved Reports</h3>
+        </CollapsibleSection>
+        <CollapsibleSection id="saved-reports" title="Saved Reports" defaultExpanded>
           <ul className="space-y-1 text-sm">
             {saved.map((r) => (
               <li key={r.report_id} className="flex items-center gap-1">
@@ -409,6 +532,15 @@ export default function ReportsPage() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => window.open(`/reports/${r.report_id}`, "_blank", "noopener,noreferrer")}
+                  className="rounded p-1 text-slate-400 hover:bg-brand-50 hover:text-brand-600 dark:hover:bg-brand-900/40 dark:hover:text-accent"
+                  aria-label={`Open ${r.name} in new tab`}
+                  title="View in new tab"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => void deleteReport(r)}
                   disabled={deletingId === r.report_id}
                   className="rounded p-1 text-slate-400 hover:bg-critical/10 hover:text-critical disabled:opacity-50"
@@ -420,85 +552,145 @@ export default function ReportsPage() {
             ))}
             {saved.length === 0 && <li className="text-slate-500">No saved reports yet</li>}
           </ul>
-        </div>
+        </CollapsibleSection>
       </aside>
 
       <div className="min-w-0 flex-1 space-y-6">
-        <section className="card card-padding">
-          <SectionHeader
-            title="Metrics"
-            description={`${catalog?.total_count ?? 0} available · ${metrics.length} selected`}
+        <CollapsibleSection
+          id="metrics"
+          title="Report metrics"
+          description="Metrics are filtered to prevent incompatible combinations (interval vs aggregate, queue vs agent, FCR vs operational, inbound vs outbound, voice vs digital)."
+          defaultExpanded
+        >
+          <MetricPickerPanel
+            catalog={catalog}
+            selected={metrics}
+            onChange={setMetrics}
+            mode="report"
+            groupBy={groupBy}
+            hideHeader
+            description={`${catalog?.total_count ?? 0} contact-centre metrics available · ${metrics.length} selected`}
           />
-          <input
-            type="search"
-            value={metricSearch}
-            onChange={(e) => setMetricSearch(e.target.value)}
-            placeholder="Search metrics…"
-            className="input-field mt-3"
-          />
-          <div className="mt-3 max-h-80 space-y-3 overflow-y-auto">
-            {filteredCategories.map((category) => (
-              <div key={category.name}>
-                <p className="text-xs font-semibold uppercase text-slate-500">{category.name}</p>
-                <div className="mt-1 flex flex-wrap gap-2">
-                  {category.metrics.map((metric) => (
-                    <label key={metric.id} className="flex items-center gap-1 text-sm" title={metric.description}>
-                      <input
-                        type="checkbox"
-                        checked={metrics.includes(metric.id)}
-                        onChange={(e) =>
-                          setMetrics((prev) =>
-                            e.target.checked ? [...prev, metric.id] : prev.filter((x) => x !== metric.id)
-                          )
-                        }
-                      />
-                      {metric.label}
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ))}
-            {!catalog && <p className="text-sm text-slate-500">Loading metric catalog…</p>}
-          </div>
-        </section>
+        </CollapsibleSection>
 
-        <section className="card card-padding">
-          <SectionHeader title="Group by" description="Choose how to break down your report data" />
-          <div className="mt-2 flex flex-wrap gap-4">
+        <CollapsibleSection
+          id="date-range"
+          title="Date range"
+          description="Historical period for this report. Independent from the top-bar date picker on other pages."
+          defaultExpanded
+        >
+          <div className="flex flex-col gap-3">
+            <DateRangeSelector value={reportDateRange} onChange={setReportDateRange} />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-slate-600 dark:text-slate-300">
+                Selected:{" "}
+                <span className="font-medium text-slate-900 dark:text-white">
+                  {formatDateRangeLabel(reportDateRange.from, reportDateRange.to)}
+                </span>
+              </p>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setReportDateRange(globalDateRange)}
+              >
+                Use top-bar range
+              </Button>
+            </div>
+          </div>
+        </CollapsibleSection>
+
+        <CollapsibleSection
+          id="group-by"
+          title="Group by"
+          description="Choose how to break down your report data"
+          defaultExpanded
+        >
+          <div className="flex flex-wrap gap-4">
             {(catalog?.group_by_options ?? [
               { id: "summary", label: "Summary (no grouping)" },
               { id: "agent", label: "Agent" },
               { id: "queue", label: "Queue" },
-            ]).map((option) => (
-              <label key={option.id} className="flex items-center gap-1 text-sm">
-                <input
-                  type="radio"
-                  name="groupBy"
-                  checked={groupBy === option.id}
-                  onChange={() => setGroupBy(option.id)}
-                />
-                {option.label}
-              </label>
-            ))}
+            ]).map((option) => {
+              const disabled =
+                metrics.length > 0 &&
+                allowedGroupBys !== null &&
+                !allowedGroupBys.has(option.id);
+              return (
+                <label
+                  key={option.id}
+                  title={
+                    disabled
+                      ? "This grouping is incompatible with the selected metrics."
+                      : undefined
+                  }
+                  className={`flex items-center gap-1 text-sm ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
+                >
+                  <input
+                    type="radio"
+                    name="groupBy"
+                    checked={groupBy === option.id}
+                    disabled={disabled}
+                    onChange={() => setGroupBy(option.id)}
+                  />
+                  {option.label}
+                </label>
+              );
+            })}
           </div>
           {groupBy === "summary" && (
             <label className="mt-3 flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
                 checked={comparePrevious}
+                disabled={hasIntervalMetrics(metrics, catalog)}
                 onChange={(e) => setComparePrevious(e.target.checked)}
               />
               Compare to previous period (adds _previous and _change_pct columns)
             </label>
           )}
-        </section>
+        </CollapsibleSection>
 
-        <section className="card card-padding">
-          <SectionHeader
-            title="Filters"
-            description="Report-specific filters (initialized from top-bar). Date range uses the global picker."
-          />
-          <div className="mt-3 grid gap-4 md:grid-cols-2">
+        {showIntervalControl && (
+          <CollapsibleSection
+            id="interval"
+            title="Interval"
+            description={
+              hasTrendMetrics(metrics, catalog)
+                ? "Bucket size for trend metrics across the selected date range"
+                : "Heatmap metrics use day-of-week and hour-of-day cells"
+            }
+            defaultExpanded
+          >
+            {hasTrendMetrics(metrics, catalog) ? (
+              <div className="flex flex-wrap gap-4">
+                {intervalOptions.map((option) => (
+                  <label key={option.id} className="flex items-center gap-1 text-sm">
+                    <input
+                      type="radio"
+                      name="trendInterval"
+                      checked={trendInterval === option.id}
+                      onChange={() => setTrendInterval(option.id)}
+                    />
+                    {option.label}
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-slate-500">
+                Heatmap metrics are always shown by day of week and hour of day.
+              </p>
+            )}
+          </CollapsibleSection>
+        )}
+
+        <CollapsibleSection
+          id="filters"
+          title="Filters"
+          description="Report-specific filters (initialized from top-bar on load)."
+          defaultExpanded={false}
+        >
+          <div className="grid gap-4 md:grid-cols-2">
             {renderFilterGroup("Agents", agents, "agent_ids", reportFilters.agent_ids)}
             {renderFilterGroup("Queues", queues, "queue_ids", reportFilters.queue_ids)}
             {renderFilterGroup(
@@ -510,11 +702,46 @@ export default function ReportsPage() {
             {renderFilterGroup("Connectors", connectors, "connector_ids", reportFilters.connector_ids)}
             {renderFilterGroup("Campaigns", campaigns, "campaign_ids", reportFilters.campaign_ids)}
           </div>
-        </section>
+        </CollapsibleSection>
 
-        <section className="card card-padding">
-          <SectionHeader title="Schedule" description="Optional automated email delivery" />
-          <div className="mt-2 grid gap-3 md:grid-cols-2">
+        <CollapsibleSection
+          id="display"
+          title="Display output"
+          description="Choose how report results are shown in the preview"
+          defaultExpanded
+        >
+          <div className="grid gap-3 sm:grid-cols-3">
+            {DISPLAY_MODE_OPTIONS.map((option) => (
+              <label
+                key={option.id}
+                className={`flex cursor-pointer flex-col rounded-xl border p-3 transition ${
+                  displayMode === option.id
+                    ? "border-brand-500 bg-brand-50 dark:border-brand-600 dark:bg-brand-950/40"
+                    : "border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600"
+                }`}
+              >
+                <span className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="radio"
+                    name="displayMode"
+                    checked={displayMode === option.id}
+                    onChange={() => setDisplayMode(option.id)}
+                  />
+                  {option.label}
+                </span>
+                <span className="mt-1 pl-6 text-xs text-slate-500">{option.description}</span>
+              </label>
+            ))}
+          </div>
+        </CollapsibleSection>
+
+        <CollapsibleSection
+          id="schedule"
+          title="Schedule"
+          description="Optional automated email delivery"
+          defaultExpanded={false}
+        >
+          <div className="grid gap-3 md:grid-cols-2">
             <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -607,31 +834,34 @@ export default function ReportsPage() {
               </select>
             </label>
           </div>
-        </section>
+        </CollapsibleSection>
 
-        <section className="card card-padding">
-          <SectionHeader title="Preview" description="Run the report to see chart and table output" />
+        <CollapsibleSection
+          id="preview"
+          title="Preview"
+          description={`Run the report to see chart and table output for ${formatDateRangeLabel(reportDateRange.from, reportDateRange.to)}`}
+          defaultExpanded
+        >
           {runError && <ErrorCard message={runError} onRetry={() => void runReport()} />}
           {(running || hasRun) && (
-            <ReportChartCard
+            <ReportResultsPanel
+              rows={preview}
               chartConfig={chartConfig}
+              displayMode={displayMode}
+              metricMaps={metricMaps}
+              reportMetricIds={metrics}
               loading={running}
               reportName={reportName || "report"}
+              preview
             />
           )}
-          <DataTable
-            columns={Object.keys(preview[0] ?? { metric: "" }).map((k) => ({
-              key: k,
-              label: metricLabelById.get(k) ?? k.replace(/_/g, " "),
-              sortable: true,
-            }))}
-            data={preview}
-            pagination={false}
-            loading={running && !hasRun}
-          />
-        </section>
+          {!hasRun && !running && !runError && (
+            <p className="text-sm text-slate-500">Run the report to preview results.</p>
+          )}
+        </CollapsibleSection>
 
-        <div className="card card-padding flex flex-wrap items-center gap-3">
+        <CollapsibleSection id="actions" title="Run & export" defaultExpanded>
+          <div className="flex flex-wrap items-center gap-3">
           <input
             type="text"
             placeholder="Report name"
@@ -639,11 +869,20 @@ export default function ReportsPage() {
             onChange={(e) => setReportName(e.target.value)}
             className="input-field max-w-xs"
           />
-          <Button onClick={() => void runReport()} disabled={running}>
+          <Button onClick={() => void runReport()} disabled={running || hasCompatibilityErrors}>
             {running ? "Running…" : "Run Report"}
           </Button>
-          <Button variant="secondary" onClick={() => void saveReport()}>
+          <Button variant="secondary" onClick={() => void saveReport()} disabled={hasCompatibilityErrors}>
             Save
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => void openReportInTab()}
+            disabled={running || hasCompatibilityErrors}
+            className="gap-1.5"
+          >
+            <ExternalLink className="h-4 w-4" />
+            View in tab
           </Button>
           <Button variant="secondary" onClick={() => void exportReport("csv")}>
             CSV
@@ -654,7 +893,8 @@ export default function ReportsPage() {
           <Button variant="secondary" onClick={() => void exportReport("pdf")}>
             PDF
           </Button>
-        </div>
+          </div>
+        </CollapsibleSection>
       </div>
     </div>
   );

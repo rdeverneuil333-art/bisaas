@@ -7,6 +7,7 @@ import json
 import uuid
 from datetime import datetime
 from pathlib import Path
+from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import matplotlib
@@ -19,7 +20,7 @@ from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Campaign, Interaction, Queue, SavedReport, Tenant
-from app.metrics.catalog import METRIC_BY_ID, get_metric_label
+from app.metrics.catalog import METRIC_BY_ID, get_metric_label, get_metric_unit
 from app.services.metrics_engine import MetricFilters, MetricsEngine
 from app.services.bu_access_service import BUAccessService
 
@@ -28,10 +29,179 @@ DISTRIBUTION_METRICS = frozenset(
     m.id for m in METRIC_BY_ID.values() if m.distribution
 )
 TIME_DIMENSIONS = frozenset({"date", "hour", "week", "month"})
+DIMENSION_COLUMNS = frozenset(
+    {
+        "agent_id",
+        "agent_name",
+        "queue_id",
+        "queue_name",
+        "campaign_id",
+        "campaign_name",
+        "channel",
+        "team_id",
+        "team_name",
+        "disposition_name",
+        "date",
+        "week",
+        "month",
+        "hour",
+        "bucket",
+        "series",
+        "day",
+        "metric",
+    }
+)
+DIMENSION_LABELS = {
+    "agent_id": "Agent ID",
+    "agent_name": "Agent",
+    "queue_id": "Queue ID",
+    "queue_name": "Queue",
+    "campaign_id": "Campaign ID",
+    "campaign_name": "Campaign",
+    "channel": "Channel",
+    "team_id": "Team ID",
+    "team_name": "Team",
+    "disposition_name": "Disposition",
+    "date": "Date",
+    "week": "Week",
+    "month": "Month",
+    "hour": "Hour",
+    "bucket": "Bucket",
+    "series": "Series",
+    "day": "Day",
+    "metric": "Metric",
+}
+METRIC_UNIT_SUFFIX = {
+    "count": "count",
+    "percent": "%",
+    "seconds": "seconds",
+    "score": "score",
+}
+
+
+def _metric_header_label(metric_id: str) -> str:
+    label = get_metric_label(metric_id)
+    unit = get_metric_unit(metric_id)
+    suffix = METRIC_UNIT_SUFFIX.get(unit)
+    if not suffix or unit in {"trend", "distribution", "heatmap", "list"}:
+        return label
+    return f"{label} ({suffix})"
+
+
+def _resolve_metric_id_for_column(column_key: str, report_metrics: List[str]) -> Optional[str]:
+    if column_key in METRIC_BY_ID:
+        return column_key
+    if column_key.endswith("_previous"):
+        base = column_key[: -len("_previous")]
+        return base if base in METRIC_BY_ID else None
+    if column_key.endswith("_change_pct"):
+        base = column_key[: -len("_change_pct")]
+        return base if base in METRIC_BY_ID else None
+    for metric_id in report_metrics:
+        if get_metric_label(metric_id) == column_key:
+            return metric_id
+    return None
+
+
+def _report_column_header(column_key: str, report_metrics: List[str]) -> str:
+    if column_key in DIMENSION_COLUMNS:
+        return DIMENSION_LABELS.get(column_key, column_key.replace("_", " ").title())
+
+    if column_key.endswith("_previous"):
+        metric_id = _resolve_metric_id_for_column(column_key, report_metrics)
+        if metric_id:
+            return f"{_metric_header_label(metric_id)} (Previous)"
+        return column_key.replace("_", " ").title()
+
+    if column_key.endswith("_change_pct"):
+        metric_id = _resolve_metric_id_for_column(column_key, report_metrics)
+        if metric_id:
+            return f"{get_metric_label(metric_id)} Change (%)"
+        return column_key.replace("_", " ").title()
+
+    metric_id = _resolve_metric_id_for_column(column_key, report_metrics)
+    if metric_id:
+        return _metric_header_label(metric_id)
+
+    if column_key == "value" and len(report_metrics) == 1:
+        return _metric_header_label(report_metrics[0])
+
+    return column_key.replace("_", " ").title()
+
+
+def _format_report_number(value: Any) -> Any:
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return round(float(value), 2)
+    if isinstance(value, Decimal):
+        return round(float(value), 2)
+    if isinstance(value, str):
+        try:
+            parsed = float(value)
+        except ValueError:
+            return value
+        return round(parsed, 2)
+    return value
+
+
+def _format_report_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {key: _format_report_number(value) for key, value in row.items()}
+
+
+def _format_report_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [_format_report_row(row) for row in rows]
+
+
+def _format_chart_config(chart_config: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not chart_config:
+        return chart_config
+    formatted = dict(chart_config)
+    data = formatted.get("data") or []
+    formatted["data"] = [
+        {
+            **point,
+            "value": _format_report_number(point.get("value")),
+        }
+        if isinstance(point, dict)
+        else point
+        for point in data
+    ]
+    return formatted
+
+
+def _finalize_report_output(
+    report: SavedReport,
+    rows: List[Dict[str, Any]],
+    chart_config: Optional[Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    return _format_report_rows(rows), _format_chart_config(chart_config)
 CATEGORICAL_DIMENSIONS = frozenset({"agent", "queue", "channel", "team", "disposition", "campaign"})
 GROUPED_DIMENSIONS = TIME_DIMENSIONS | CATEGORICAL_DIMENSIONS
 
 DONUT_COLORS = ["#1A3A6B", "#2563eb", "#3b82f6", "#60a5fa", "#93c5fd", "#cbd5e1"]
+
+TREND_METRICS = frozenset(
+    {
+        "volume_trend",
+        "aht_trend",
+        "abandon_rate_trend",
+        "sla_trend",
+        "csat_trend",
+        "fcr_trend",
+        "repeat_contact_rate_trend",
+    }
+)
+HEATMAP_METRICS = frozenset({"volume_heatmap", "aht_heatmap", "abandon_heatmap"})
+INTERVAL_METRICS = TREND_METRICS | HEATMAP_METRICS
+VALID_TREND_INTERVALS = frozenset({"30min", "hour", "day", "week"})
+DAY_OF_WEEK_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+INTERVAL_LABELS = {
+    "30min": "30 minutes",
+    "hour": "Hour",
+    "day": "Day",
+    "week": "Week",
+}
 
 
 def _get_date_range_from_report(report: SavedReport) -> Tuple[datetime, datetime]:
@@ -110,6 +280,9 @@ def _metric_filters_from_config(
     date_from: datetime, date_to: datetime, config: Dict[str, Any]
 ) -> MetricFilters:
     raw = _report_filters(config)
+    trend_interval = config.get("trend_interval")
+    if trend_interval not in VALID_TREND_INTERVALS:
+        trend_interval = None
     return MetricFilters(
         date_from=date_from,
         date_to=date_to,
@@ -118,6 +291,7 @@ def _metric_filters_from_config(
         channels=raw.get("channels") or None,
         connector_ids=raw.get("connector_ids") or None,
         campaign_ids=raw.get("campaign_ids") or None,
+        trend_interval=trend_interval,
     )
 
 
@@ -161,6 +335,155 @@ def _row_timestamp(row: Dict[str, Any], group_by: str, date_from: datetime) -> s
 def _numeric_metrics(metrics: List[str]) -> List[str]:
     cols = set(_metric_columns().keys())
     return [m for m in metrics if m in cols]
+
+
+def _is_trend_payload(value: Any) -> bool:
+    return isinstance(value, dict) and isinstance(value.get("buckets"), list)
+
+
+def _is_heatmap_payload(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get("values"), list)
+        and isinstance(value.get("hour_of_day"), list)
+        and isinstance(value.get("day_of_week"), list)
+    )
+
+
+def _collect_metric_values(metrics: List[str], data: List[Dict[str, Any]]) -> Dict[str, Any]:
+    values: Dict[str, Any] = {}
+    if not data:
+        return values
+    if all("metric" in row and "value" in row for row in data):
+        for row in data:
+            metric_id = row.get("metric")
+            if isinstance(metric_id, str):
+                values[metric_id] = row.get("value")
+        return values
+    if len(data) == 1:
+        row = data[0]
+        for metric_id in metrics:
+            if metric_id in row:
+                values[metric_id] = row[metric_id]
+    return values
+
+
+def _normalize_bucket_timestamp(raw_key: Any, date_from: datetime) -> str:
+    if raw_key is None:
+        return date_from.isoformat()
+    if isinstance(raw_key, datetime):
+        return raw_key.isoformat()
+    text = str(raw_key)
+    if "T" in text or "-" in text and len(text) >= 10:
+        return text if "T" in text else f"{text}T00:00:00"
+    try:
+        hour = int(float(text))
+        return date_from.replace(hour=hour, minute=0, second=0, microsecond=0).isoformat()
+    except (TypeError, ValueError):
+        return text
+
+
+def flatten_interval_report_data(metrics: List[str], data: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    metric_values = _collect_metric_values(metrics, data)
+    trend_metrics = [m for m in metrics if _is_trend_payload(metric_values.get(m))]
+    heatmap_metrics = [m for m in metrics if _is_heatmap_payload(metric_values.get(m))]
+
+    if not trend_metrics and not heatmap_metrics:
+        return data
+
+    rows: List[Dict[str, Any]] = []
+
+    if trend_metrics:
+        merged: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for metric_id in trend_metrics:
+            payload = metric_values[metric_id]
+            label = _metric_label(metric_id)
+            for bucket in payload.get("buckets") or []:
+                if not isinstance(bucket, dict):
+                    continue
+                bucket_key = str(bucket.get("key", ""))
+                series = str(bucket.get("series") or "")
+                merge_key = (bucket_key, series)
+                row = merged.setdefault(
+                    merge_key,
+                    {"bucket": bucket_key, **({"series": series} if series else {})},
+                )
+                row[label] = bucket.get("value")
+        rows.extend(sorted(merged.values(), key=lambda item: (item.get("bucket", ""), item.get("series", ""))))
+
+    for metric_id in heatmap_metrics:
+        payload = metric_values[metric_id]
+        matrix = payload.get("values") or []
+        metric_label = _metric_label(metric_id)
+        for dow_index, row_values in enumerate(matrix):
+            if not isinstance(row_values, list):
+                continue
+            day_label = DAY_OF_WEEK_LABELS[dow_index] if dow_index < len(DAY_OF_WEEK_LABELS) else str(dow_index)
+            for hour_index, value in enumerate(row_values):
+                rows.append(
+                    {
+                        "metric": metric_label,
+                        "day": day_label,
+                        "hour": hour_index,
+                        "value": value,
+                    }
+                )
+
+    return rows if rows else data
+
+
+def _build_trend_line_chart(
+    metrics: List[str],
+    data: List[Dict[str, Any]],
+    date_from: datetime,
+    date_to: datetime,
+    *,
+    trend_interval: Optional[str],
+) -> Optional[Dict[str, Any]]:
+    metric_values = _collect_metric_values(metrics, data)
+    trend_metrics = [m for m in metrics if m in TREND_METRICS and _is_trend_payload(metric_values.get(m))]
+    if not trend_metrics:
+        return None
+
+    line_data: List[Dict[str, Any]] = []
+    for metric_id in trend_metrics:
+        payload = metric_values[metric_id]
+        metric_label = _metric_label(metric_id)
+        for bucket in payload.get("buckets") or []:
+            if not isinstance(bucket, dict):
+                continue
+            series_name = str(bucket.get("series") or metric_label)
+            if bucket.get("series") and len(trend_metrics) > 1:
+                series_name = f"{metric_label} · {bucket['series']}"
+            elif len(trend_metrics) > 1:
+                series_name = metric_label
+            line_data.append(
+                {
+                    "timestamp": _normalize_bucket_timestamp(bucket.get("key"), date_from),
+                    "value": float(bucket.get("value") or 0.0),
+                    "series": series_name,
+                }
+            )
+
+    if not line_data:
+        return None
+
+    interval_key = trend_interval if trend_interval in VALID_TREND_INTERVALS else "hour"
+    subtitle = _format_date_range_subtitle(date_from, date_to)
+    if interval_key in INTERVAL_LABELS:
+        subtitle = f"{subtitle} · {INTERVAL_LABELS[interval_key]} buckets"
+
+    series_count = len({point["series"] for point in line_data})
+    title = _metric_header_label(trend_metrics[0]) if len(trend_metrics) == 1 else "Interval trends"
+    return {
+        "chart_type": "line",
+        "title": title,
+        "subtitle": subtitle,
+        "x_label": INTERVAL_LABELS.get(interval_key, "Time"),
+        "y_label": _metric_header_label(trend_metrics[0]) if len(trend_metrics) == 1 else "Value",
+        "data": line_data,
+        "series_count": max(series_count, 1),
+    }
 
 
 def _extract_donut_data(data: List[Dict[str, Any]], metric_name: str) -> List[Dict[str, Any]]:
@@ -218,7 +541,7 @@ def build_chart_config(
         donut_data = _extract_donut_data(data, distribution_metric)
         return {
             "chart_type": "donut",
-            "title": _metric_label(distribution_metric),
+            "title": _metric_header_label(distribution_metric),
             "subtitle": subtitle,
             "x_label": "",
             "y_label": "Count",
@@ -226,10 +549,20 @@ def build_chart_config(
             "series_count": 1,
         }
 
+    trend_chart = _build_trend_line_chart(
+        metrics,
+        data,
+        date_from,
+        date_to,
+        trend_interval=config.get("trend_interval"),
+    )
+    if trend_chart:
+        return trend_chart
+
     if group_by is None and len(metrics) == 1:
         return {
             "chart_type": "none",
-            "title": _metric_label(metrics[0]),
+            "title": _metric_header_label(metrics[0]),
             "subtitle": subtitle,
             "x_label": "",
             "y_label": "",
@@ -260,13 +593,13 @@ def build_chart_config(
                     }
                 )
         series_count = len({d["series"] for d in line_data})
-        title = _metric_label(metric_names[0]) if len(metric_names) == 1 else "Trend by " + group_by.title()
+        title = _metric_header_label(metric_names[0]) if len(metric_names) == 1 else "Trend by " + group_by.title()
         return {
             "chart_type": "line",
             "title": title,
             "subtitle": subtitle,
             "x_label": {"date": "Date", "hour": "Hour", "week": "Week", "month": "Month"}.get(group_by, group_by.title()),
-            "y_label": _metric_label(metric_names[0]) if len(metric_names) == 1 else "Value",
+            "y_label": _metric_header_label(metric_names[0]) if len(metric_names) == 1 else "Value",
             "data": line_data,
             "series_count": max(series_count, 1),
         }
@@ -289,13 +622,13 @@ def build_chart_config(
                     }
                 )
         series_count = len({d["series"] for d in bar_data})
-        title = _metric_label(metric_names[0]) if len(metric_names) == 1 else "Breakdown by " + group_by.title()
+        title = _metric_header_label(metric_names[0]) if len(metric_names) == 1 else "Breakdown by " + group_by.title()
         return {
             "chart_type": "bar",
             "title": title,
             "subtitle": subtitle,
             "x_label": group_by.replace("_", " ").title(),
-            "y_label": _metric_label(metric_names[0]) if len(metric_names) == 1 else "Value",
+            "y_label": _metric_header_label(metric_names[0]) if len(metric_names) == 1 else "Value",
             "data": bar_data,
             "series_count": max(series_count, 1),
         }
@@ -414,7 +747,9 @@ async def run_report_with_chart(
     data = await run_report(report, tenant_id, session, user=user)
     date_from, date_to = _get_date_range_from_report(report)
     chart_config = build_chart_config(report, data, date_from, date_to)
-    return data, chart_config
+    metrics = (report.config or {}).get("metrics") or []
+    display_data = flatten_interval_report_data(metrics, data)
+    return _finalize_report_output(report, display_data, chart_config)
 
 
 def _metric_columns(*, hours: float = 1.0) -> Dict[str, Any]:
@@ -495,6 +830,18 @@ def _metric_columns(*, hours: float = 1.0) -> Dict[str, Any]:
         case((and_(Interaction.nps_score.isnot(None), Interaction.nps_score <= 6), 1), else_=0)
     )
     survey_responses = func.sum(case((Interaction.csat_score.isnot(None), 1), else_=0))
+    nps_responses = func.sum(case((Interaction.nps_score.isnot(None), 1), else_=0))
+    unanswered = func.sum(
+        case(
+            (and_(Interaction.direction == "inbound", Interaction.answered_at.is_(None)), 1),
+            else_=0,
+        )
+    )
+    unique_agents = func.count(func.distinct(Interaction.agent_id))
+    voice = func.sum(case((Interaction.channel == "voice", 1), else_=0))
+    chat = func.sum(case((Interaction.channel == "chat", 1), else_=0))
+    email = func.sum(case((Interaction.channel == "email", 1), else_=0))
+    sms = func.sum(case((Interaction.channel == "sms", 1), else_=0))
 
     return {
         "total_interactions": count_all.label("total_interactions"),
@@ -506,6 +853,8 @@ def _metric_columns(*, hours: float = 1.0) -> Dict[str, Any]:
         "transfer_count": transferred.label("transfer_count"),
         "transfer_rate": (transferred * 100.0 / func.nullif(completed, 0)).label("transfer_rate"),
         "voicemail_count": voicemail.label("voicemail_count"),
+        "voicemail_rate": (voicemail * 100.0 / func.nullif(count_all, 0)).label("voicemail_rate"),
+        "unanswered_count": unanswered.label("unanswered_count"),
         "repeat_contact_count": repeat.label("repeat_contact_count"),
         "repeat_contact_rate": (repeat * 100.0 / func.nullif(count_all, 0)).label("repeat_contact_rate"),
         "avg_handle_time": func.avg(handle_seconds).label("avg_handle_time"),
@@ -534,6 +883,14 @@ def _metric_columns(*, hours: float = 1.0) -> Dict[str, Any]:
         "nps_passives": nps_passives.label("nps_passives"),
         "nps_detractors": nps_detractors.label("nps_detractors"),
         "survey_response_rate": (survey_responses * 100.0 / func.nullif(completed, 0)).label("survey_response_rate"),
+        "csat_response_count": survey_responses.label("csat_response_count"),
+        "nps_response_count": nps_responses.label("nps_response_count"),
+        "unique_agent_count": unique_agents.label("unique_agent_count"),
+        "avg_interactions_per_agent": (count_all / func.nullif(unique_agents, 0)).label("avg_interactions_per_agent"),
+        "voice_count": voice.label("voice_count"),
+        "chat_count": chat.label("chat_count"),
+        "email_count": email.label("email_count"),
+        "sms_count": sms.label("sms_count"),
         "total_dials": outbound.label("total_dials"),
         "contacts_reached": outbound_answered.label("contacts_reached"),
         "contact_rate": (outbound_answered * 100.0 / func.nullif(outbound, 0)).label("contact_rate"),
@@ -789,6 +1146,8 @@ async def export_report(
     user=None,
 ) -> Tuple[Iterable[bytes], str, Dict[str, str]]:
     data = await run_report(report, tenant_id, session, user=user)
+    metrics = (report.config or {}).get("metrics") or []
+    data = flatten_interval_report_data(metrics, data)
     tenant_name = None
     try:
         tenant_row = await session.execute(select(Tenant).where(Tenant.tenant_id == tenant_id))
@@ -799,10 +1158,11 @@ async def export_report(
 
     date_from, date_to = _get_date_range_from_report(report)
     chart_config = build_chart_config(report, data, date_from, date_to)
+    data, chart_config = _finalize_report_output(report, data, chart_config)
     if format == "csv":
-        return _export_csv_stream(data)
+        return _export_csv_stream(data, report_metrics=metrics)
     if format == "xlsx":
-        return _export_xlsx_bytes(data, filename_base=report.name or "report")
+        return _export_xlsx_bytes(data, filename_base=report.name or "report", report_metrics=metrics)
     if format == "pdf":
         return _export_pdf_bytes(
             data,
@@ -811,23 +1171,27 @@ async def export_report(
             date_from=date_from,
             date_to=date_to,
             chart_config=chart_config,
+            report_metrics=metrics,
         )
     raise ValueError(f"Unsupported export format: {format}")
 
 
-def _export_csv_stream(rows: List[Dict[str, Any]]) -> Tuple[Iterable[bytes], str, Dict[str, str]]:
-    fieldnames = list(rows[0].keys()) if rows else ["metric", "value"]
+def _export_csv_stream(
+    rows: List[Dict[str, Any]], *, report_metrics: Optional[List[str]] = None
+) -> Tuple[Iterable[bytes], str, Dict[str, str]]:
+    metrics = report_metrics or []
+    raw_fieldnames = list(rows[0].keys()) if rows else ["metric", "value"]
+    fieldnames = [_report_column_header(name, metrics) for name in raw_fieldnames]
 
     def gen() -> Iterable[bytes]:
         buf = io.StringIO()
-        writer = csv.DictWriter(buf, fieldnames=fieldnames)
-        writer.writeheader()
+        writer = csv.writer(buf)
+        writer.writerow(fieldnames)
         yield buf.getvalue().encode("utf-8")
         buf.seek(0)
         buf.truncate(0)
-        for r in rows:
-            writer = csv.DictWriter(buf, fieldnames=fieldnames)
-            writer.writerow({k: r.get(k) for k in fieldnames})
+        for row in rows:
+            writer.writerow([row.get(key) for key in raw_fieldnames])
             yield buf.getvalue().encode("utf-8")
             buf.seek(0)
             buf.truncate(0)
@@ -835,19 +1199,26 @@ def _export_csv_stream(rows: List[Dict[str, Any]]) -> Tuple[Iterable[bytes], str
     return gen(), "text/csv", {}
 
 
-def _export_xlsx_bytes(rows: List[Dict[str, Any]], filename_base: str) -> Tuple[Iterable[bytes], str, Dict[str, str]]:
+def _export_xlsx_bytes(
+    rows: List[Dict[str, Any]],
+    filename_base: str,
+    *,
+    report_metrics: Optional[List[str]] = None,
+) -> Tuple[Iterable[bytes], str, Dict[str, str]]:
     from openpyxl import Workbook
 
+    metrics = report_metrics or []
     wb = Workbook()
     ws = wb.active
     ws.title = "Report"
     if not rows:
         ws.append(["No data"])
     else:
-        headers = list(rows[0].keys())
+        raw_headers = list(rows[0].keys())
+        headers = [_report_column_header(name, metrics) for name in raw_headers]
         ws.append(headers)
-        for r in rows:
-            ws.append([r.get(h) for h in headers])
+        for row in rows:
+            ws.append([row.get(header) for header in raw_headers])
 
     bio = io.BytesIO()
     wb.save(bio)
@@ -861,6 +1232,8 @@ def _export_pdf_bytes(
     date_from: datetime,
     date_to: datetime,
     chart_config: Optional[Dict[str, Any]] = None,
+    *,
+    report_metrics: Optional[List[str]] = None,
 ) -> Tuple[Iterable[bytes], str, Dict[str, str]]:
     from weasyprint import HTML
 
@@ -872,10 +1245,15 @@ def _export_pdf_bytes(
             f"style='max-width:100%; height: auto; margin-bottom: 18px;'/>"
         )
 
-    if rows and not ("metric" in rows[0] and "value" in rows[0]):
-        headers = list(rows[0].keys())
+    metrics = report_metrics or []
+
+    if rows and not ("metric" in rows[0] and "value" in rows[0] and len(rows[0]) <= 2):
+        raw_headers = list(rows[0].keys())
+        headers = [_report_column_header(name, metrics) for name in raw_headers]
         table_rows = "".join(
-            "<tr>" + "".join(f"<td>{json.dumps(r.get(h), ensure_ascii=False)}</td>" for h in headers) + "</tr>"
+            "<tr>"
+            + "".join(f"<td>{json.dumps(r.get(h), ensure_ascii=False)}</td>" for h in raw_headers)
+            + "</tr>"
             for r in rows[:50]
         )
         table_head = "".join(f"<th>{h}</th>" for h in headers)

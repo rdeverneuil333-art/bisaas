@@ -121,3 +121,68 @@ async def test_metrics_dispositions_distribution(client, seeded_tenant, test_db)
     pct_sum = sum(float(i["pct"]) for i in items)
     assert abs(pct_sum - 100.0) <= 0.2
 
+
+@pytest.mark.anyio
+async def test_metrics_cx_includes_repeat_contact_analysis(client, seeded_tenant):
+    res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": seeded_tenant["analyst_email"], "password": "TestPassword123!"},
+    )
+    assert res.status_code == 200
+    token = res.json()["access_token"]
+
+    res2 = await client.get(
+        "/api/v1/metrics/cx",
+        params={
+            "date_from": "2026-03-23T00:00:00+00:00",
+            "date_to": "2026-03-24T00:00:00+00:00",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert res2.status_code == 200, res2.text
+    body = res2.json()
+    assert "repeat_contact_count" in body
+    assert "repeat_contact_rate" in body
+    assert "repeat_by_queue" in body
+    assert "repeat_by_channel" in body
+    assert isinstance(body["repeat_by_queue"], list)
+    assert isinstance(body["repeat_by_channel"], list)
+
+    trend_res = await client.get(
+        "/api/v1/metrics/trend",
+        params={
+            "metric": "repeat_contact",
+            "interval": "day",
+            "date_from": "2026-03-23T00:00:00+00:00",
+            "date_to": "2026-03-24T00:00:00+00:00",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert trend_res.status_code == 200, trend_res.text
+    assert isinstance(trend_res.json(), list)
+
+
+@pytest.mark.anyio
+async def test_metrics_volume_trend_30min_grouped_by_queue(client, seeded_tenant):
+    res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": seeded_tenant["analyst_email"], "password": "TestPassword123!"},
+    )
+    assert res.status_code == 200
+    token = res.json()["access_token"]
+
+    trend_res = await client.get(
+        "/api/v1/metrics/trend",
+        params={
+            "metric": "volume",
+            "interval": "30min",
+            "group_by": "queue",
+            "date_from": "2026-03-23T00:00:00+00:00",
+            "date_to": "2026-03-24T00:00:00+00:00",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert trend_res.status_code == 200, trend_res.text
+    rows = trend_res.json()
+    assert isinstance(rows, list)
+

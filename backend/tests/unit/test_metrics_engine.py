@@ -248,3 +248,8 @@ async def test_metrics_engine_key_metrics(session):
     assert volume_heatmap["values"][1][1] == 2
     assert volume_heatmap["values"][1][2] == 1
 
+    assert await engine.compute("voicemail_rate", tenant_id, filters) == 0.0
+    assert await engine.compute("unique_agent_count", tenant_id, filters) == 1.0
+    channel_dist = await engine.compute("channel_distribution", tenant_id, filters)
+    assert any(item["label"] == "Voice" for item in channel_dist)
+

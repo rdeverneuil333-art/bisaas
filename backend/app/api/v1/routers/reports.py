@@ -15,6 +15,18 @@ from app.core.security import get_current_user, require_roles
 from app.db.models import SavedReport, User as UserModel
 from app.db.session import get_session
 from app.services.report_service import export_report, list_report_templates, run_report_with_chart
+from app.metrics.compatibility import validate_report_selection
+
+
+def _validate_report_config(config: Dict[str, Any]) -> None:
+    metrics = config.get("metrics") or []
+    group_by = config.get("group_by") or "summary"
+    issues = validate_report_selection(metrics, group_by=group_by)
+    if issues:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": "Incompatible report configuration", "issues": issues},
+        )
 
 
 router = APIRouter(prefix="/reports", tags=["reports"])
@@ -55,6 +67,7 @@ async def create_report(
     user: UserModel = Depends(require_roles("admin", "supervisor", "analyst")),
     session: AsyncSession = Depends(get_session),
 ) -> Dict[str, Any]:
+    _validate_report_config(body.config)
     report_id = uuid.uuid4()
     report = SavedReport(
         report_id=report_id,
@@ -106,6 +119,7 @@ async def update_report(
     user: UserModel = Depends(require_roles("admin", "supervisor", "analyst")),
     session: AsyncSession = Depends(get_session),
 ) -> Dict[str, Any]:
+    _validate_report_config(body.config)
     rid = uuid.UUID(report_id)
     stmt = (
         update(SavedReport)
@@ -146,10 +160,39 @@ async def run_report_endpoint(
     report = row.scalar_one_or_none()
     if not report:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    _validate_report_config(report.config or {})
     data, chart_config = await run_report_with_chart(report, user.tenant_id, session, user=user)
     await session.execute(update(SavedReport).where(SavedReport.report_id == rid).values(last_run_at=datetime.utcnow()))
     await session.commit()
     return {"report_id": report_id, "data": data, "chart_config": chart_config}
+
+
+@router.get("/{report_id}/view")
+async def view_report_endpoint(
+    report_id: str,
+    user: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
+    session: AsyncSession = Depends(get_session),
+) -> Dict[str, Any]:
+    rid = uuid.UUID(report_id)
+    stmt = select(SavedReport).where(SavedReport.tenant_id == user.tenant_id, SavedReport.report_id == rid)
+    row = await session.execute(stmt)
+    report = row.scalar_one_or_none()
+    if not report:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    _validate_report_config(report.config or {})
+    data, chart_config = await run_report_with_chart(report, user.tenant_id, session, user=user)
+    generated_at = datetime.utcnow()
+    await session.execute(update(SavedReport).where(SavedReport.report_id == rid).values(last_run_at=generated_at))
+    await session.commit()
+    return {
+        "report_id": report_id,
+        "name": report.name,
+        "description": report.description,
+        "config": report.config,
+        "data": data,
+        "chart_config": chart_config,
+        "generated_at": generated_at.isoformat() + "Z",
+    }
 
 
 @router.get("/{report_id}/export")
@@ -165,6 +208,7 @@ async def export_report_endpoint(
     report = row.scalar_one_or_none()
     if not report:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    _validate_report_config(report.config or {})
 
     filename = f"{report.name or 'report'}_{rid}.{format}"
     content_iterable, media_type, headers = await export_report(
