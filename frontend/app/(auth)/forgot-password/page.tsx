@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { Mail } from "lucide-react";
 import { AuthError, AuthShell, AuthSuccess } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { apiClient } from "@/services/apiClient";
@@ -37,7 +36,6 @@ export default function ForgotPasswordPage() {
       heroTitle="Account recovery, made simple."
       heroDescription="Request a password reset link and get back to your dashboards in minutes."
       heroBadge="Reset links expire for your security"
-      heroIcon={<Mail className="h-6 w-6 text-white" />}
     >
       {sent ? (
         <AuthSuccess message="Check your email. Click the link or use the code to reset your password." />

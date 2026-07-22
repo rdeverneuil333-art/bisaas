@@ -2,12 +2,9 @@
 
 import { Info } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { AnimatedMetricValue, type MetricDisplayFormat } from "./AnimatedMetricValue";
-import {
-  tierBorderClass,
-  tierValueClass,
-  type TierColor,
-} from "@/lib/realtimeMetricAlerts";
+import { tierValueClass, type TierColor } from "@/lib/realtimeMetricAlerts";
 
 type Props = {
   title: string;
@@ -17,7 +14,6 @@ type Props = {
   subtitle?: string;
   valueClassName?: string;
   tooltip?: string;
-  compact?: boolean;
   tierColor?: TierColor | null;
 };
 
@@ -29,50 +25,54 @@ export function LiveMetricTile({
   subtitle,
   valueClassName,
   tooltip,
-  compact,
   tierColor,
 }: Props) {
   return (
-    <div
-      className={cn(
-        "card",
-        compact ? "p-3" : "card-padding",
-        tierBorderClass(tierColor)
-      )}
+    <GlassCard
+      glassSize="sm"
+      className="flex h-full min-h-[6.5rem] min-w-0 flex-col shadow-sm"
     >
-      <div className="flex items-center gap-1">
-        <p
-          className={cn(
-            "font-medium uppercase tracking-wide text-slate-500",
-            compact ? "text-[10px] leading-tight" : "text-xs"
-          )}
-        >
+      <div className="flex min-w-0 items-start justify-between gap-1.5">
+        <p className="min-w-0 flex-1 text-[11px] font-semibold uppercase leading-snug tracking-wide text-slate-500 dark:text-slate-400">
           {title}
         </p>
         {tooltip ? (
-          <span className="group relative">
-            <Info className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+          <span className="group/tip relative inline-flex shrink-0">
+            <button
+              type="button"
+              className="rounded-full p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              aria-label={tooltip}
+            >
+              <Info className="h-3.5 w-3.5" aria-hidden />
+            </button>
             <span
               role="tooltip"
-              className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 hidden w-56 -translate-x-1/2 rounded bg-slate-800 px-2 py-1 text-xs text-white group-hover:block"
+              className="pointer-events-none absolute bottom-full right-0 z-50 mb-2 hidden w-52 rounded-lg border border-slate-700/20 bg-slate-900 px-2.5 py-2 text-left text-[11px] font-normal normal-case leading-snug text-white shadow-lg group-hover/tip:block group-focus-within/tip:block"
             >
               {tooltip}
             </span>
           </span>
         ) : null}
       </div>
-      <div className={compact ? "mt-0.5" : "mt-1"}>
+      <div className="mt-1.5 flex flex-1 flex-col justify-center">
         <AnimatedMetricValue
           value={value}
           format={format}
           showDashWhenEmpty={showDashWhenEmpty}
           className={cn(
-            compact ? "text-xl" : "text-2xl",
+            "tabular-nums text-xl font-semibold",
             tierValueClass(tierColor) ?? valueClassName
           )}
         />
       </div>
-      {subtitle ? <p className="mt-1 text-xs text-slate-500">{subtitle}</p> : null}
-    </div>
+      <p
+        className={cn(
+          "mt-1 min-h-[2rem] text-[11px] leading-snug text-slate-500",
+          !subtitle && "invisible"
+        )}
+      >
+        {subtitle ?? "Placeholder"}
+      </p>
+    </GlassCard>
   );
 }

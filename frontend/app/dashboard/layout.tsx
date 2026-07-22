@@ -100,7 +100,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <main className="page-shell min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-5 py-6 md:px-8 md:py-8">
           <div className="animate-slide-up mx-auto max-w-[1600px]">
             {showOnboarding ? (
-              <OnboardingScreen tenantName={tenant?.name ?? "CCaaS Analytics"} />
+              <OnboardingScreen tenantName={tenant?.name ?? "CCPulse"} />
             ) : (
               children
             )}

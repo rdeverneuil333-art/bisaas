@@ -2,7 +2,6 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { QrCode, ShieldCheck } from "lucide-react";
 import { AuthError, AuthLoading, AuthShell } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -63,7 +62,6 @@ export default function MfaSetupPage() {
         subtitle="We couldn't start MFA enrollment"
         backHref="/dashboard"
         backLabel="Return to dashboard"
-        heroIcon={<ShieldCheck className="h-6 w-6 text-white" />}
       >
         <AuthError message={setupError} />
       </AuthShell>
@@ -79,7 +77,6 @@ export default function MfaSetupPage() {
       heroTitle="Protect your workspace."
       heroDescription="Enable authenticator-based MFA to secure access to live operations and sensitive reports."
       heroBadge="Required for admin accounts in production"
-      heroIcon={<QrCode className="h-6 w-6 text-white" />}
     >
       {qrUri ? (
         <div className="mb-6 flex flex-col items-center gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/80 p-5 dark:border-slate-600 dark:bg-brand-900/40">

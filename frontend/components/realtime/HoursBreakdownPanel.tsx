@@ -1,6 +1,7 @@
 "use client";
 
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
+import { GlassCard } from "@/components/ui/GlassCard";
 
 export type HoursBreakdown = {
   business_hours: number;
@@ -29,7 +30,7 @@ export function HoursBreakdownPanel({ data }: Props) {
   const total = data.business_hours + data.outside_hours + data.weekend;
 
   return (
-    <div className="rounded-xl border bg-white p-3 shadow-sm dark:bg-slate-900">
+    <GlassCard glassSize="sm" className="p-3 shadow-sm">
       <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">When calls arrive</p>
       <p className="mt-0.5 text-[10px] text-slate-400">
         Business {data.business_hours_start}:00–{data.business_hours_end}:00 (tenant local)
@@ -65,6 +66,6 @@ export function HoursBreakdownPanel({ data }: Props) {
           ))}
         </ul>
       </div>
-    </div>
+    </GlassCard>
   );
 }

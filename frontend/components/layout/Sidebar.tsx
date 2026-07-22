@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
@@ -34,6 +33,7 @@ import {
   Shield,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { BrandLogo } from "@/components/brand/BrandLogo";
 import { useAuthStore } from "@/stores/authStore";
 import { useTenantStore } from "@/stores/tenantStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -215,36 +215,17 @@ export function Sidebar() {
     >
       <div className="border-b border-white/10 p-3">
         <div className={cn("flex gap-2", sidebarOpen ? "items-start" : "flex-col items-center")}>
-          <Link
-            href="/dashboard"
-            className={cn("min-w-0", sidebarOpen ? "flex-1" : "w-full")}
-            aria-label="CCPulse home"
-          >
-            {sidebarOpen ? (
-              <div className="space-y-2">
-                <Image
-                  src="/ccpulse-logo.png"
-                  alt="CCPulse"
-                  width={512}
-                  height={128}
-                  className="h-auto w-full rounded-lg"
-                  priority
-                />
-                <p className="truncate text-xs text-slate-400">{tenant?.name ?? "Your Centre"}</p>
-              </div>
-            ) : (
-              <div className="mx-auto h-11 w-11 overflow-hidden rounded-lg ring-1 ring-white/10">
-                <Image
-                  src="/ccpulse-logo.png"
-                  alt="CCPulse"
-                  width={220}
-                  height={88}
-                  className="h-full w-[220%] max-w-none object-cover object-left"
-                  priority
-                />
-              </div>
+          <div className={cn("min-w-0", sidebarOpen ? "flex-1 space-y-2" : "w-full")}>
+            <BrandLogo
+              href="/dashboard"
+              variant={sidebarOpen ? "full" : "mark"}
+              className={sidebarOpen ? undefined : "mx-auto"}
+              priority
+            />
+            {sidebarOpen && (
+              <p className="truncate text-xs text-slate-400">{tenant?.name ?? "Your Centre"}</p>
             )}
-          </Link>
+          </div>
           <button
             type="button"
             onClick={toggleSidebar}

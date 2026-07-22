@@ -10,6 +10,7 @@ import { LineChart } from "@/components/charts/LineChart";
 import { KPICard } from "@/components/widgets/KPICard";
 import { DataTable } from "@/components/tables/DataTable";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { Card } from "@/components/ui/Card";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { useUiStore } from "@/stores/uiStore";
 import {
@@ -157,7 +158,7 @@ export default function CustomerExperiencePage() {
   return (
     <div className="space-y-8">
       <div className="grid gap-6 md:grid-cols-3">
-        <div className="card card-padding flex min-h-[220px] items-center justify-center">
+        <Card className="flex min-h-[220px] items-center justify-center">
           {isLoading ? (
             <p className="text-sm text-slate-500">Loading CSAT…</p>
           ) : (
@@ -173,27 +174,22 @@ export default function CustomerExperiencePage() {
               label="CSAT Score"
             />
           )}
-        </div>
-        <div className="card card-padding">
-          {isLoading ? (
-            <p className="text-sm text-slate-500">Loading NPS…</p>
-          ) : (
-            <DonutChart
-              title="Net Promoter Score"
-              data={npsDonutData}
-              centerValue={String(Math.round(cx?.nps_score ?? 0))}
-              centerLabel="NPS"
-              showPercentLabels
-            />
-          )}
-        </div>
-        <div className="card card-padding">
+        </Card>
+        <DonutChart
+          title="Net Promoter Score"
+          data={npsDonutData}
+          centerValue={String(Math.round(cx?.nps_score ?? 0))}
+          centerLabel="NPS"
+          showPercentLabels
+          loading={isLoading}
+        />
+        <Card>
           <PercentRingChart
             title="Survey Response Rate"
             value={cx?.survey_response_rate ?? 0}
             loading={isLoading}
           />
-        </div>
+        </Card>
       </div>
 
       {trendError ? (

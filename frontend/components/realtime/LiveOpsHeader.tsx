@@ -20,7 +20,7 @@ export function LiveOpsHeader({ connectionStatus, lastUpdated, onConfigure }: Pr
   const status = STATUS[connectionStatus];
 
   return (
-    <header className="-mx-5 mb-6 overflow-hidden rounded-2xl border border-brand-700/30 bg-gradient-to-r from-brand-950 via-brand-800 to-brand-700 px-5 py-5 text-white shadow-card sm:-mx-8">
+    <header className="overflow-hidden rounded-2xl border border-brand-700/30 bg-gradient-to-r from-brand-950 via-brand-800 to-brand-700 px-5 py-5 text-white shadow-card sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/10">

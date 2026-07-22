@@ -6,6 +6,7 @@ import { LineChart } from "@/components/charts/LineChart";
 import { BarChart } from "@/components/charts/BarChart";
 import { DataTable } from "@/components/tables/DataTable";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { Card } from "@/components/ui/Card";
 import { AgentDetailDrawer } from "@/components/agents/AgentDetailDrawer";
 import { useUiStore } from "@/stores/uiStore";
 import {
@@ -105,9 +106,9 @@ export default function ExecutiveOverviewPage() {
 
   return (
     <div className="space-y-6">
-      <section
+      <Card
         aria-label="Reporting period"
-        className="card flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between md:p-5"
+        className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between md:p-5"
       >
         <div className="flex min-w-0 items-start gap-3">
           <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-800/60 dark:text-accent">
@@ -124,7 +125,7 @@ export default function ExecutiveOverviewPage() {
         <div className="shrink-0">
           <DateRangePicker />
         </div>
-      </section>
+      </Card>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
         {kpiDefs.map(({ key, title, unit }) => {

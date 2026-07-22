@@ -9,6 +9,7 @@ import {
   RealtimeSlaSettingsForm,
   type RealtimeSlaSettings,
 } from "@/components/realtime/RealtimeSlaSettingsForm";
+import { Card } from "@/components/ui/Card";
 
 const TIMEZONE_OPTIONS = [
   "UTC",
@@ -115,7 +116,7 @@ export default function AdminSettingsPage() {
     <div className="mx-auto max-w-2xl space-y-8">
       <h1 className="text-2xl font-bold">Platform Settings</h1>
 
-      <section className="rounded-lg border bg-white p-6 dark:bg-slate-900">
+      <Card>
         <h2 className="text-lg font-semibold">Timezone</h2>
         <p className="mt-1 text-sm text-slate-500">Current: {tenant?.timezone ?? timezone}</p>
         <div className="mt-4 flex flex-wrap items-end gap-3">
@@ -145,9 +146,9 @@ export default function AdminSettingsPage() {
             Save
           </button>
         </div>
-      </section>
+      </Card>
 
-      <section className="rounded-lg border bg-white p-6 dark:bg-slate-900">
+      <Card>
         <h2 className="text-lg font-semibold">Real-Time Service Level Settings</h2>
         <p className="mt-1 text-sm text-slate-500">
           Configure SLA targets used on the Live Operations dashboard.
@@ -159,9 +160,9 @@ export default function AdminSettingsPage() {
             onSave={saveRealtimeSla}
           />
         </div>
-      </section>
+      </Card>
 
-      <section className="rounded-lg border bg-white p-6 dark:bg-slate-900">
+      <Card>
         <h2 className="text-lg font-semibold">MFA Enforcement</h2>
         <label className="mt-4 flex cursor-pointer items-center gap-3">
           <input
@@ -173,7 +174,7 @@ export default function AdminSettingsPage() {
           />
           <span className="text-sm">Require MFA for all users</span>
         </label>
-      </section>
+      </Card>
     </div>
   );
 }

@@ -16,8 +16,12 @@ const display = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "CCaaS Analytics",
-  description: "Contact centre performance analytics",
+  title: "CCPulse",
+  description: "Contact center intelligence — analyze, improve",
+  icons: {
+    icon: "/ccpulse-mark.png",
+    apple: "/ccpulse-mark.png",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

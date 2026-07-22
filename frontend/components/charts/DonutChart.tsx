@@ -1,6 +1,11 @@
 "use client";
 
-import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
+import BklitPieChart from "./pie-chart";
+import { PieSlice } from "./pie-slice";
+import { PieCenter } from "./pie-center";
+import type { PieData } from "./pie-context";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { BRAND_CHART_COLORS } from "./chart-data-utils";
 
 type Props = {
   data: { label: string; value: number; color?: string }[];
@@ -13,8 +18,6 @@ type Props = {
   loading?: boolean;
 };
 
-const DEFAULT_COLORS = ["#1A3A6B", "#2563eb", "#3b82f6", "#60a5fa", "#93c5fd", "#cbd5e1"];
-
 export function DonutChart({
   data,
   title,
@@ -22,14 +25,12 @@ export function DonutChart({
   centerValue,
   height = 240,
   hideHeader,
-  showPercentLabels,
   loading,
 }: Props) {
-  const total = data.reduce((s, d) => s + d.value, 0) || 1;
-  const chartData = data.map((d, i) => ({
-    ...d,
-    color: d.color ?? DEFAULT_COLORS[i % DEFAULT_COLORS.length],
-    pct: ((d.value / total) * 100).toFixed(0),
+  const pieData: PieData[] = data.map((item, index) => ({
+    label: item.label,
+    value: item.value,
+    color: item.color ?? BRAND_CHART_COLORS[index % BRAND_CHART_COLORS.length],
   }));
 
   const summaryId = `donut-${title.replace(/\s/g, "-")}`;
@@ -39,58 +40,40 @@ export function DonutChart({
 
   if (loading) {
     return (
-      <div className={hideHeader ? "relative" : "card card-padding relative"}>
+      <GlassCard className={hideHeader ? "relative overflow-hidden p-0 shadow-none" : "relative overflow-hidden"}>
         {!hideHeader && <h3 className="font-semibold">{title}</h3>}
         <div style={{ height }} className="animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
-      </div>
+      </GlassCard>
     );
   }
 
   return (
-    <div className={hideHeader ? "relative" : "card card-padding relative"}>
+    <GlassCard className={hideHeader ? "relative overflow-hidden p-0 shadow-none" : "relative overflow-hidden"}>
       {!hideHeader && <h3 className="font-semibold">{title}</h3>}
       <p id={summaryId} className="sr-only">
         {summaryText}
       </p>
       <div
-        style={{ height }}
-        className="relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        style={{ height, width: "100%" }}
+        className="relative min-h-0 overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         aria-label={`${title} chart`}
         aria-describedby={summaryId}
         role="img"
         tabIndex={0}
       >
-        <ResponsiveContainer>
-          <PieChart>
-            <Pie
-              data={chartData}
-              dataKey="value"
-              nameKey="label"
-              innerRadius="60%"
-              outerRadius="80%"
-              label={
-                showPercentLabels
-                  ? (entry: { value?: number }) => {
-                      const v = Number(entry.value ?? 0);
-                      return `${((v / total) * 100).toFixed(0)}%`;
-                    }
-                  : false
-              }
-            >
-              {chartData.map((d) => (
-                <Cell key={d.label} fill={d.color} />
-              ))}
-            </Pie>
-            <Tooltip />
-          </PieChart>
-        </ResponsiveContainer>
-        {(centerLabel || centerValue) && (
+        <BklitPieChart data={pieData} innerRadius={0.62} className="h-full w-full">
+          {pieData.map((slice, index) => (
+            <PieSlice key={slice.label} index={index} />
+          ))}
+          {!centerValue ? <PieCenter defaultLabel={centerLabel ?? "Total"} /> : null}
+        </BklitPieChart>
+        {centerValue ? (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-            {centerValue && <span className="text-xl font-bold">{centerValue}</span>}
-            {centerLabel && <span className="text-xs text-slate-500">{centerLabel}</span>}
+            <span className="text-xl font-bold text-slate-900 dark:text-white">{centerValue}</span>
+            {centerLabel ? <span className="text-xs text-slate-500 dark:text-slate-400">{centerLabel}</span> : null}
           </div>
-        )}
+        ) : null}
       </div>
-    </div>
+    </GlassCard>
   );
 }

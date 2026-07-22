@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import { useUiStore } from "@/stores/uiStore";
+import { Card } from "@/components/ui/Card";
 import { apiClient } from "@/services/apiClient";
 
 type MeResponse = {
@@ -59,7 +60,7 @@ export default function SettingsPage() {
         <h1 className="text-2xl font-bold">Account Settings</h1>
       </div>
 
-      <section className="rounded-lg border bg-white p-6 dark:bg-slate-900">
+      <Card>
         <h2 className="text-lg font-semibold">Two-Factor Authentication</h2>
         {!mfaEnabled ? (
           <div className="mt-4 space-y-4">
@@ -89,7 +90,7 @@ export default function SettingsPage() {
             </button>
           </div>
         )}
-      </section>
+      </Card>
 
       {disableOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">

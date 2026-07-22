@@ -9,6 +9,7 @@ import { apiClient } from "@/services/apiClient";
 import { Button } from "@/components/ui/Button";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { Card } from "@/components/ui/Card";
 import { MetricPickerPanel } from "@/components/metrics/MetricPickerPanel";
 import { DashboardWidgetCard } from "@/components/dashboards/DashboardWidget";
 import type { MetricCatalogResponse, ReportFilters } from "@/types/reports";
@@ -163,7 +164,7 @@ export default function DashboardBuilderPage() {
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
       <aside className="w-full shrink-0 space-y-4 lg:w-64">
-        <div className="card card-padding">
+        <Card>
           <h3 className="section-title text-base">Saved Dashboards</h3>
           <ul className="space-y-1 text-sm">
             {saved.map((dashboard) => (
@@ -198,20 +199,20 @@ export default function DashboardBuilderPage() {
             ))}
             {saved.length === 0 && <li className="text-slate-500">No saved dashboards yet</li>}
           </ul>
-        </div>
+        </Card>
       </aside>
 
       <div className="min-w-0 flex-1 space-y-6">
-        <section className="card card-padding">
+        <Card>
           <MetricPickerPanel
             catalog={catalog}
             selected={metrics}
             onChange={setMetrics}
             description={`${catalog?.total_count ?? 0} contact-centre metrics · ${metrics.length} selected for this dashboard`}
           />
-        </section>
+        </Card>
 
-        <section className="card card-padding">
+        <Card>
           <SectionHeader
             title="Filters"
             description="Optional filters applied when the dashboard refreshes (today's data, auto-refresh every 30s on launch)."
@@ -246,20 +247,20 @@ export default function DashboardBuilderPage() {
               );
             })}
           </div>
-        </section>
+        </Card>
 
         {preview && (
-          <section className="card card-padding">
+          <Card>
             <SectionHeader title="Preview" description="How widgets will appear on the live dashboard" />
             <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {preview.widgets.map((widget) => (
                 <DashboardWidgetCard key={widget.metric_id} widget={widget} />
               ))}
             </div>
-          </section>
+          </Card>
         )}
 
-        <div className="card card-padding flex flex-wrap items-center gap-3">
+        <Card className="flex flex-wrap items-center gap-3">
           <input
             type="text"
             placeholder="Dashboard name"
@@ -277,7 +278,7 @@ export default function DashboardBuilderPage() {
             <ExternalLink className="h-4 w-4" />
             Launch in New Tab
           </Button>
-        </div>
+        </Card>
       </div>
     </div>
   );

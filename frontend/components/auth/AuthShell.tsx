@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { BarChart3, Shield } from "lucide-react";
+import { Shield } from "lucide-react";
+import { BrandLogo } from "@/components/brand/BrandLogo";
+import { GlassCard } from "@/components/ui/GlassCard";
 
 type AuthShellProps = {
   title: string;
@@ -12,30 +14,24 @@ type AuthShellProps = {
   heroTitle?: string;
   heroDescription?: string;
   heroBadge?: string;
-  heroIcon?: React.ReactNode;
-  mobileBrand?: string;
 };
 
 export function AuthShell({
   title,
   subtitle,
   children,
-  backHref = "/login",
+  backHref,
   backLabel = "Back to sign in",
-  heroTitle = "Contact centre intelligence, unified.",
-  heroDescription = "Real-time operations, agent performance, and customer experience — in one modern analytics workspace.",
+  heroTitle = "Contact center intelligence.",
+  heroDescription = "Analyze performance, monitor live operations, and improve every interaction — unified BI for modern contact centers.",
   heroBadge = "Enterprise-grade security with MFA support",
-  heroIcon,
-  mobileBrand = "CCaaS Analytics",
 }: AuthShellProps) {
   return (
     <div className="flex min-h-screen">
       <div className="relative hidden w-1/2 overflow-hidden bg-sidebar-gradient lg:flex lg:flex-col lg:justify-between lg:p-12">
         <div className="absolute inset-0 bg-mesh-dark opacity-60" aria-hidden />
-        <div className="relative">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10">
-            {heroIcon ?? <BarChart3 className="h-6 w-6 text-white" />}
-          </div>
+        <div className="relative max-w-lg">
+          <BrandLogo variant="full" size="hero" priority />
           <h1 className="font-display mt-8 text-4xl font-semibold tracking-tight text-white">{heroTitle}</h1>
           <p className="mt-4 max-w-md text-lg text-slate-300">{heroDescription}</p>
         </div>
@@ -48,10 +44,11 @@ export function AuthShell({
       <div className="flex flex-1 items-center justify-center bg-mesh-light px-6 py-12 dark:bg-brand-950">
         <div className="w-full max-w-md animate-slide-up">
           <div className="mb-8 lg:hidden">
-            <p className="font-display text-2xl font-semibold text-brand-600 dark:text-white">{mobileBrand}</p>
+            <BrandLogo variant="compact" surface="light" priority />
+            <p className="mt-2 text-sm text-slate-500">Analyze · Improve</p>
           </div>
 
-          <div className="card card-padding shadow-card">
+          <GlassCard className="shadow-card">
             <div className="mb-6">
               <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">{title}</h2>
               <p className="section-subtitle mt-1">{subtitle}</p>
@@ -69,7 +66,7 @@ export function AuthShell({
                 </Link>
               </p>
             )}
-          </div>
+          </GlassCard>
         </div>
       </div>
     </div>

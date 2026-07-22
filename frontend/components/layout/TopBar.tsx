@@ -162,7 +162,7 @@ export function TopBar() {
             )}
 
             {openFilter && (
-              <div className="absolute left-0 top-full z-30 mt-2 w-64 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-float dark:border-slate-600 dark:bg-brand-900">
+              <div className="absolute left-0 top-full z-30 mt-2 w-64 overflow-hidden rounded-2xl border border-slate-200/80 bg-white/80 shadow-float backdrop-blur-xl dark:border-slate-600 dark:bg-brand-900/80">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 dark:border-slate-700">
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                     {FILTER_LABELS[openFilter]}

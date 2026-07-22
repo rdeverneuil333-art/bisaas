@@ -9,6 +9,7 @@ import { apiClient } from "@/services/apiClient";
 import { useAuthStore } from "@/stores/authStore";
 import { DataTable } from "@/components/tables/DataTable";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 
@@ -208,7 +209,7 @@ export default function DispositionsAdminPage() {
         }
       />
 
-      <div className="card card-padding text-sm text-slate-600 dark:text-slate-400">
+      <Card className="text-sm text-slate-600 dark:text-slate-400">
         <p className="font-medium text-slate-800 dark:text-slate-200">CSV import format</p>
         <p className="mt-1">
           Required column: <code className="rounded bg-slate-100 px-1 dark:bg-brand-900">name</code>. Optional:{" "}
@@ -219,10 +220,10 @@ export default function DispositionsAdminPage() {
           Existing codes match by <code className="rounded bg-slate-100 px-1 dark:bg-brand-900">external_id</code> or
           name and are updated on re-import.
         </p>
-      </div>
+      </Card>
 
       {importResult && (
-        <div className="card card-padding">
+        <Card>
           <h3 className="section-title text-base">Last import result</h3>
           <p className="section-subtitle mt-1">
             {importResult.created} created · {importResult.updated} updated · {importResult.errors.length} errors
@@ -236,7 +237,7 @@ export default function DispositionsAdminPage() {
               ))}
             </ul>
           )}
-        </div>
+        </Card>
       )}
 
       <DataTable
@@ -275,9 +276,8 @@ export default function DispositionsAdminPage() {
 
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="card w-full max-w-md shadow-float" role="dialog">
-            <div className="card-padding">
-              <h2 className="section-title">{editing ? "Edit Disposition" : "Add Disposition"}</h2>
+          <Card className="w-full max-w-md shadow-float" role="dialog">
+            <h2 className="section-title">{editing ? "Edit Disposition" : "Add Disposition"}</h2>
               <div className="mt-4 space-y-4 text-sm">
                 <div>
                   <label className="font-medium text-slate-700 dark:text-slate-300">Name</label>
@@ -316,8 +316,7 @@ export default function DispositionsAdminPage() {
                 </Button>
                 <Button onClick={() => void save()}>Save</Button>
               </div>
-            </div>
-          </div>
+          </Card>
         </div>
       )}
     </div>

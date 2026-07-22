@@ -1,6 +1,10 @@
 "use client";
 
+import BklitRingChart from "./ring-chart";
+import { Ring } from "./ring";
+import { RingCenter } from "./ring-center";
 import { formatPercent } from "@/lib/utils";
+import { percentRateColor } from "./chart-data-utils";
 
 type Props = {
   value: number;
@@ -10,19 +14,8 @@ type Props = {
   loading?: boolean;
 };
 
-function rateColor(value: number): string {
-  if (value >= 50) return "#16a34a";
-  if (value >= 25) return "#d97706";
-  return "#dc2626";
-}
-
 export function PercentRingChart({ value, title, max = 100, size = 148, loading }: Props) {
-  const pct = Math.min(1, Math.max(0, value / max));
-  const strokeWidth = 12;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - pct);
-  const color = rateColor(value);
+  const color = percentRateColor(value);
   const summaryId = `percent-ring-${title.replace(/\s/g, "-")}`;
 
   if (loading) {
@@ -52,37 +45,16 @@ export function PercentRingChart({ value, title, max = 100, size = 148, loading 
         {title} ring chart. Current value {formatPercent(value)} out of {max} percent.
       </p>
       <div className="flex flex-1 items-center justify-center">
-        <div className="relative" style={{ width: size, height: size }}>
-          <svg
-            width={size}
-            height={size}
-            viewBox={`0 0 ${size} ${size}`}
-            className="-rotate-90 overflow-visible focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-            aria-hidden
+        <div style={{ width: size, height: size }}>
+          <BklitRingChart
+            data={[{ label: title, value, maxValue: max, color }]}
+            size={size}
+            strokeWidth={12}
+            baseInnerRadius={size * 0.34}
           >
-            <circle
-              cx={size / 2}
-              cy={size / 2}
-              r={radius}
-              fill="none"
-              stroke="#e2e8f0"
-              strokeWidth={strokeWidth}
-            />
-            <circle
-              cx={size / 2}
-              cy={size / 2}
-              r={radius}
-              fill="none"
-              stroke={color}
-              strokeWidth={strokeWidth}
-              strokeLinecap="round"
-              strokeDasharray={circumference}
-              strokeDashoffset={dashOffset}
-            />
-          </svg>
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-            <p className="text-2xl font-bold text-slate-900 dark:text-white">{formatPercent(value)}</p>
-          </div>
+            <Ring index={0} color={color} />
+            <RingCenter defaultLabel={title} suffix="%" />
+          </BklitRingChart>
         </div>
       </div>
     </div>

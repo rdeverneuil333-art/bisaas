@@ -13,6 +13,7 @@ import { HourlyVolumeChart } from "@/components/realtime/HourlyVolumeChart";
 import { HoursBreakdownPanel } from "@/components/realtime/HoursBreakdownPanel";
 import { MetricThresholdPanel } from "@/components/realtime/MetricThresholdPanel";
 import { CheckboxListActions } from "@/components/ui/CheckboxListActions";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { X } from "lucide-react";
 import { useRealtimeDashboard } from "@/hooks/useRealtimeDashboard";
 import { useRealtimeMetricAlerts } from "@/hooks/useRealtimeMetricAlerts";
@@ -234,9 +235,6 @@ export default function LiveOperationsPage() {
   const renderMetric = (key: string) => {
     if (!visibility[key]) return null;
 
-    const def = METRIC_DEFINITIONS.find((m) => m.key === key);
-    const compact = def?.group === "Agents" || def?.group === "Volume";
-
     const tile = (
       metricKey: string,
       title: string,
@@ -253,7 +251,6 @@ export default function LiveOperationsPage() {
         title={title}
         value={value}
         format={format}
-        compact={compact}
         showDashWhenEmpty={extra?.showDashWhenEmpty}
         subtitle={extra?.subtitle}
         tooltip={extra?.tooltip}
@@ -314,7 +311,7 @@ export default function LiveOperationsPage() {
           tooltip: AGENT_TOOLTIP,
         });
       case "agents_in_acw_approx":
-        return tile(key, "Not Available", metricNumber(liveMetrics.agents_in_acw_approx), "count", {
+        return tile(key, "Unavailable", metricNumber(liveMetrics.agents_in_acw_approx), "count", {
           tooltip: AGENT_TOOLTIP,
         });
       default:
@@ -378,7 +375,6 @@ export default function LiveOperationsPage() {
               orderedKeys={agentSectionKeys}
               onReorder={handleMetricReorder}
               renderTile={renderMetric}
-              density="dense"
             />
           ) : (
             <p className="text-sm text-slate-500">No agent metrics visible. Use Configure Thresholds to enable tiles.</p>
@@ -393,14 +389,13 @@ export default function LiveOperationsPage() {
             orderedKeys={inboundSectionKeys}
             onReorder={handleMetricReorder}
             renderTile={renderMetric}
-            density="dense"
           />
         ) : null}
         <div className="mt-4 grid gap-4 lg:grid-cols-3">
           <div className="lg:col-span-2">
             <TeamQueueStackedChart data={teamQueueBreakdown} />
           </div>
-          <div className="rounded-xl border bg-white p-3 shadow-sm dark:bg-slate-900">
+          <GlassCard glassSize="sm" className="p-3 shadow-sm">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Queue status</p>
             {queueStatuses.length === 0 ? (
               <p className="mt-4 text-center text-sm text-slate-500">Waiting for queue snapshot…</p>
@@ -440,7 +435,7 @@ export default function LiveOperationsPage() {
                 ))}
               </ul>
             )}
-          </div>
+          </GlassCard>
         </div>
       </LiveOpsSection>
 
@@ -451,7 +446,7 @@ export default function LiveOperationsPage() {
         <HoursBreakdownPanel data={hoursBreakdown ?? DEFAULT_HOURS_BREAKDOWN} />
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid gap-4 xl:grid-cols-2 xl:items-start">
         <LiveOpsSection title="Performance Today" subtitle="Abandonment, speed, and service level">
           {performanceSectionKeys.length > 0 ? (
             <LiveMetricGrid
@@ -463,12 +458,15 @@ export default function LiveOperationsPage() {
             <p className="text-sm text-slate-500">No performance metrics visible.</p>
           )}
         </LiveOpsSection>
-        <LiveCallActivityPanel
-          feed={liveFeed}
-          totalToday={metricNumber(liveMetrics.calls_today) ?? 0}
-          paused={paused}
-          onPauseChange={setPaused}
-        />
+        <LiveOpsSection title="Current Call Activity" subtitle="Latest interactions today">
+          <LiveCallActivityPanel
+            feed={liveFeed}
+            totalToday={metricNumber(liveMetrics.calls_today) ?? 0}
+            paused={paused}
+            onPauseChange={setPaused}
+            hideHeader
+          />
+        </LiveOpsSection>
       </div>
 
       {configOpen ? (

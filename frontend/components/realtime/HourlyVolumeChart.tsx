@@ -1,14 +1,13 @@
 "use client";
 
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import BklitAreaChart from "@/components/charts/area-chart";
+import { Area } from "@/components/charts/area";
+import { Grid } from "@/components/charts/grid";
+import { XAxis } from "@/components/charts/x-axis";
+import { YAxis } from "@/components/charts/y-axis";
+import { ChartTooltip } from "@/components/charts/tooltip";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { COMPACT_CHART_MARGIN } from "@/components/charts/chart-data-utils";
 
 export type HourlyVolumePoint = {
   hour: number;
@@ -21,35 +20,31 @@ type Props = {
 };
 
 export function HourlyVolumeChart({ data }: Props) {
+  const rows = data.map((point) => {
+    const date = new Date();
+    date.setHours(point.hour, 0, 0, 0);
+    return { date, count: point.count, label: point.label };
+  });
+
   return (
-    <div className="h-56 rounded-xl border bg-white p-3 shadow-sm dark:bg-slate-900">
+    <GlassCard glassSize="sm" className="h-56 p-3 shadow-sm">
       <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
         Hourly volume today
       </p>
-      <ResponsiveContainer width="100%" height="88%">
-        <AreaChart data={data} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-          <defs>
-            <linearGradient id="volGradient" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="5%" stopColor="#2563eb" stopOpacity={0.35} />
-              <stop offset="95%" stopColor="#2563eb" stopOpacity={0} />
-            </linearGradient>
-          </defs>
-          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-          <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={2} />
-          <YAxis allowDecimals={false} tick={{ fontSize: 10 }} width={28} />
-          <Tooltip />
-          <Area
-            type="monotone"
-            dataKey="count"
-            name="Calls"
-            stroke="#2563eb"
-            fill="url(#volGradient)"
-            strokeWidth={2}
-            dot={false}
-            activeDot={{ r: 4 }}
-          />
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
+      <div className="h-[calc(100%-1.5rem)] w-full">
+        <BklitAreaChart
+          data={rows}
+          margin={{ ...COMPACT_CHART_MARGIN, top: 12, left: 28 }}
+          aspectRatio=""
+          className="h-full min-h-0 w-full"
+        >
+          <Grid horizontal vertical={false} />
+          <Area dataKey="count" fill="var(--chart-line-primary)" stroke="var(--chart-line-primary)" />
+          <XAxis numTicks={6} />
+          <YAxis numTicks={4} formatLargeNumbers={false} />
+          <ChartTooltip />
+        </BklitAreaChart>
+      </div>
+    </GlassCard>
   );
 }

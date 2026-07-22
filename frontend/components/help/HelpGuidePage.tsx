@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { BookOpen, Download, Search } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { HelpGuideSectionView } from "@/components/help/HelpGuideSectionView";
 import {
@@ -64,7 +65,7 @@ export function HelpGuidePage() {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 lg:flex-row">
       <aside className="lg:w-72 lg:shrink-0">
-        <div className="card card-padding lg:sticky lg:top-24">
+        <Card className="lg:sticky lg:top-24">
           <div className="flex items-center gap-2 text-brand-700 dark:text-accent">
             <BookOpen className="h-5 w-5" aria-hidden />
             <p className="text-sm font-semibold">On this page</p>
@@ -97,11 +98,11 @@ export function HelpGuidePage() {
               </a>
             ))}
           </nav>
-        </div>
+        </Card>
       </aside>
 
       <div className="min-w-0 flex-1 space-y-8">
-        <section className="card card-padding">
+        <Card>
           <SectionHeader
             title={HELP_GUIDE_META.title}
             description={`${HELP_GUIDE_META.subtitle} · Version ${HELP_GUIDE_META.version} · Updated ${HELP_GUIDE_META.updated}`}
@@ -116,19 +117,19 @@ export function HelpGuidePage() {
             This guide explains how to use CCPulse for historical analytics, custom reports, live operations,
             dashboards, and administration. Screenshots illustrate key screens in the application.
           </p>
-        </section>
+        </Card>
 
         {filteredChapters.map((chapter) => (
-          <section key={chapter.id} id={chapter.id} className="card card-padding scroll-mt-28 space-y-6">
+          <Card key={chapter.id} id={chapter.id} className="scroll-mt-28 space-y-6">
             <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-white">{chapter.title}</h2>
             {chapter.sections.map((section) => (
               <HelpGuideSectionView key={section.id} section={section} />
             ))}
-          </section>
+          </Card>
         ))}
 
         {filteredChapters.length === 0 && (
-          <div className="card card-padding text-sm text-slate-500">No help topics match your search.</div>
+          <Card className="text-sm text-slate-500">No help topics match your search.</Card>
         )}
       </div>
     </div>

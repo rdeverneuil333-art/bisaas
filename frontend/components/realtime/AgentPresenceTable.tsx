@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import { GlassCard } from "@/components/ui/GlassCard";
 
 export type AgentPresenceRow = {
   agent_id: string;
@@ -30,14 +31,14 @@ type Props = {
 export function AgentPresenceTable({ agents }: Props) {
   if (agents.length === 0) {
     return (
-      <div className="rounded-xl border bg-white p-6 text-center text-sm text-slate-500 dark:bg-slate-900">
+      <GlassCard className="p-6 text-center text-sm text-slate-500">
         No agent presence data
-      </div>
+      </GlassCard>
     );
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border bg-white shadow-sm dark:bg-slate-900">
+    <GlassCard padding={false} className="overflow-hidden shadow-sm">
       <div className="max-h-72 overflow-y-auto">
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-800">
@@ -67,6 +68,6 @@ export function AgentPresenceTable({ agents }: Props) {
           </tbody>
         </table>
       </div>
-    </div>
+    </GlassCard>
   );
 }

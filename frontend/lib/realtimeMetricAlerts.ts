@@ -176,8 +176,8 @@ export function tierValueClassDark(color: TierColor | undefined | null): string 
 }
 
 export function tierBorderClass(color: TierColor | undefined | null): string {
-  if (color === "green") return "border-good/60 ring-1 ring-good/25 bg-good/5";
-  if (color === "orange") return "border-warn/60 ring-1 ring-warn/30 bg-warn/5";
-  if (color === "red") return "border-critical/60 ring-1 ring-critical/30 bg-critical/5";
-  return "border-slate-200/80 dark:border-slate-700";
+  if (color === "green") return "border-good/50 ring-1 ring-good/20 bg-good/[0.06]";
+  if (color === "orange") return "border-warn/50 ring-1 ring-warn/20 bg-warn/[0.06]";
+  if (color === "red") return "border-critical/50 ring-1 ring-critical/20 bg-critical/[0.06]";
+  return "";
 }

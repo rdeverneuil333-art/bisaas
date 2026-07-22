@@ -27,3 +27,6 @@ desktop.ini
 
 # Logs
 *.log
+
+# Local database backups (restore points)
+backups/

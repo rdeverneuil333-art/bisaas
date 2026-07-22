@@ -1,5 +1,6 @@
 "use client";
 
+import { GlassCard } from "@/components/ui/GlassCard";
 export type HeatmapPoint = { hour: number; day: string; value: number };
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -26,7 +27,7 @@ export function HeatmapChart({ data, title, subtitle, colorScale, height = 320 }
   const summaryId = `heatmap-${title.replace(/\s/g, "-")}`;
 
   return (
-    <div className="rounded-lg border bg-white p-4 dark:bg-slate-900">
+    <GlassCard>
       <h3 className="font-semibold">{title}</h3>
       {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
       <p id={summaryId} className="sr-only">
@@ -66,6 +67,6 @@ export function HeatmapChart({ data, title, subtitle, colorScale, height = 320 }
           ))}
         </svg>
       </div>
-    </div>
+    </GlassCard>
   );
 }

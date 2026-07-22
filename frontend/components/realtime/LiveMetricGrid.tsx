@@ -8,7 +8,6 @@ type Props = {
   orderedKeys: string[];
   onReorder: (fromKey: string, toKey: string) => void;
   renderTile: (key: string) => React.ReactNode;
-  density?: "default" | "dense";
 };
 
 function resolveDropTarget(clientX: number, clientY: number, excludeKey: string): string | null {
@@ -39,7 +38,9 @@ export function reorderKeys(order: string[], fromKey: string, toKey: string): st
   return next;
 }
 
-export function LiveMetricGrid({ orderedKeys, onReorder, renderTile, density = "default" }: Props) {
+const GRID_CLASS = "grid auto-rows-fr grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-3";
+
+export function LiveMetricGrid({ orderedKeys, onReorder, renderTile }: Props) {
   const [dragFrom, setDragFrom] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
 
@@ -91,14 +92,7 @@ export function LiveMetricGrid({ orderedKeys, onReorder, renderTile, density = "
   };
 
   return (
-    <div
-      className={cn(
-        "grid gap-3",
-        density === "dense"
-          ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6"
-          : "sm:grid-cols-2 lg:grid-cols-3"
-      )}
-    >
+    <div className={GRID_CLASS}>
       {orderedKeys.map((key) => {
         const tile = renderTile(key);
         if (!tile) return null;
@@ -113,18 +107,15 @@ export function LiveMetricGrid({ orderedKeys, onReorder, renderTile, density = "
               startDrag(key, e);
             }}
             className={cn(
-              "relative cursor-grab rounded-lg transition-shadow active:cursor-grabbing",
+              "relative h-full min-w-0 cursor-grab rounded-lg transition-shadow active:cursor-grabbing",
               dragFrom === key && "z-10 opacity-50 ring-2 ring-brand-400",
               dragOver === key && "ring-2 ring-brand-500"
             )}
           >
-            <div
-              className="absolute left-1 top-1 z-20 rounded p-1 text-slate-400"
-              aria-hidden
-            >
+            <div className="absolute left-1 top-1 z-20 rounded p-1 text-slate-400" aria-hidden>
               <GripVertical className="h-4 w-4" />
             </div>
-            <div className="pl-5">{tile}</div>
+            <div className="h-full pl-5">{tile}</div>
           </div>
         );
       })}

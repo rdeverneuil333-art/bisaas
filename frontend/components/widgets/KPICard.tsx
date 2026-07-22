@@ -2,6 +2,7 @@
 
 import { cn, formatDuration, formatPercent, formatScore } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { TrendingDown, TrendingUp } from "lucide-react";
 import { Line, LineChart as SparkLine, ResponsiveContainer } from "recharts";
 
@@ -61,11 +62,11 @@ export function KPICard({
 }: Props) {
   if (loading) {
     return (
-      <div className="card card-padding">
+      <GlassCard>
         <Skeleton className="h-4 w-28" />
         <Skeleton className="mt-4 h-9 w-36" />
         <Skeleton className="mt-3 h-4 w-24" />
-      </div>
+      </GlassCard>
     );
   }
 
@@ -73,16 +74,13 @@ export function KPICard({
   const trendGood = threshold?.higherIsBetter !== false ? trendUp : !trendUp;
 
   return (
-    <div
+    <GlassCard
       role={onClick ? "button" : undefined}
       tabIndex={onClick ? 0 : undefined}
       onClick={onClick}
       onKeyDown={(e) => e.key === "Enter" && onClick?.()}
-      className={cn(
-        "card card-padding relative overflow-hidden transition-all duration-200",
-        statusBorder(value, threshold),
-        onClick && "card-interactive cursor-pointer"
-      )}
+      interactive={Boolean(onClick)}
+      className={cn("relative overflow-hidden", statusBorder(value, threshold))}
       aria-label={`${title}: ${formatValue(value, unit)}`}
     >
       <div
@@ -116,6 +114,6 @@ export function KPICard({
           </div>
         )}
       </div>
-    </div>
+    </GlassCard>
   );
 }

@@ -6,6 +6,7 @@ import { DonutChart } from "@/components/charts/DonutChart";
 import { KPICard } from "@/components/widgets/KPICard";
 import { DataTable } from "@/components/tables/DataTable";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useUiStore } from "@/stores/uiStore";
 import { buildFilterParams } from "@/hooks/useMetrics";
@@ -106,16 +107,16 @@ export default function DispositionsPage() {
   return (
     <div className="space-y-6">
       <div className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-lg border bg-white p-4 dark:bg-slate-900">
-          {isLoading ? (
+        {isLoading ? (
+          <GlassCard glassSize="sm" className="p-4">
             <Skeleton className="h-[240px] w-full" />
-          ) : (
-            <>
-              <DonutChart title="Disposition Breakdown" data={donutData} height={240} showPercentLabels />
-              <p className="mt-1 text-xs text-slate-500">{subtitle}</p>
-            </>
-          )}
-        </div>
+          </GlassCard>
+        ) : (
+          <>
+            <DonutChart title="Disposition Breakdown" data={donutData} height={240} showPercentLabels />
+            <p className="mt-1 text-xs text-slate-500">{subtitle}</p>
+          </>
+        )}
         <KPICard
           title="Disposition Capture Rate"
           value={captureRate}

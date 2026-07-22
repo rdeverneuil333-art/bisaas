@@ -1,6 +1,7 @@
 "use client";
 
 import { cn, formatDuration } from "@/lib/utils";
+import { GlassCard } from "@/components/ui/GlassCard";
 import type { LiveInteraction } from "@/stores/realtimeStore";
 
 const STATUS_STYLE: Record<LiveInteraction["status"], string> = {
@@ -14,19 +15,32 @@ type Props = {
   totalToday: number;
   paused: boolean;
   onPauseChange: (paused: boolean) => void;
+  hideHeader?: boolean;
 };
 
-export function LiveCallActivityPanel({ feed, totalToday, paused, onPauseChange }: Props) {
+export function LiveCallActivityPanel({
+  feed,
+  totalToday,
+  paused,
+  onPauseChange,
+  hideHeader,
+}: Props) {
   return (
-    <div className="overflow-hidden rounded-xl border bg-white shadow-sm dark:bg-slate-900">
-      <div className="flex items-center justify-between border-b bg-slate-50 px-4 py-2 dark:bg-slate-800/50">
-        <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Current Call Activity</h3>
-        {feed.length > 0 ? (
-          <span className="text-xs text-slate-500">
-            Latest {feed.length} of {totalToday} today
-          </span>
-        ) : null}
-      </div>
+    <GlassCard padding={false} className="overflow-hidden shadow-sm">
+      {!hideHeader ? (
+        <div className="flex items-center justify-between border-b bg-slate-50 px-4 py-2 dark:bg-slate-800/50">
+          <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Current Call Activity</h3>
+          {feed.length > 0 ? (
+            <span className="text-xs text-slate-500">
+              Latest {feed.length} of {totalToday} today
+            </span>
+          ) : null}
+        </div>
+      ) : feed.length > 0 ? (
+        <div className="border-b bg-slate-50 px-4 py-2 text-right text-xs text-slate-500 dark:bg-slate-800/50">
+          Latest {feed.length} of {totalToday} today
+        </div>
+      ) : null}
       {feed.length === 0 ? (
         <p className="p-6 text-center text-sm text-slate-500">Waiting for live calls…</p>
       ) : (
@@ -69,6 +83,6 @@ export function LiveCallActivityPanel({ feed, totalToday, paused, onPauseChange 
           </table>
         </div>
       )}
-    </div>
+    </GlassCard>
   );
 }

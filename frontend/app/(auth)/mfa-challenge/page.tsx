@@ -2,7 +2,6 @@
 
 import { FormEvent, useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ShieldCheck } from "lucide-react";
 import { AuthError, AuthLoading, AuthShell } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { apiClient } from "@/services/apiClient";
@@ -55,7 +54,6 @@ function MfaChallengeContent() {
       heroTitle="Verify it's really you."
       heroDescription="Multi-factor authentication adds an extra layer of protection to your contact centre data."
       heroBadge="TOTP codes refresh every 30 seconds"
-      heroIcon={<ShieldCheck className="h-6 w-6 text-white" />}
     >
       <form onSubmit={onVerify} className="space-y-4">
         <div>

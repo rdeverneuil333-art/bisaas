@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -26,7 +27,7 @@ export function CollapsibleSection({
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   return (
-    <section className={cn("card card-padding", className)}>
+    <GlassCard className={className}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <button
           type="button"
@@ -54,6 +55,6 @@ export function CollapsibleSection({
           {children}
         </div>
       ) : null}
-    </section>
+    </GlassCard>
   );
 }

@@ -9,6 +9,7 @@ import { DonutChart } from "@/components/charts/DonutChart";
 import { KPICard } from "@/components/widgets/KPICard";
 import { DataTable } from "@/components/tables/DataTable";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useUiStore } from "@/stores/uiStore";
 import { useAuthStore } from "@/stores/authStore";
@@ -80,17 +81,17 @@ function ContactStatusBadge({ status }: { status: string }) {
 function NullKpiCard({ title, loading }: { title: string; loading?: boolean }) {
   if (loading) {
     return (
-      <div className="rounded-lg border bg-white p-4 dark:bg-slate-900">
+      <GlassCard glassSize="sm" className="p-4">
         <Skeleton className="h-4 w-24" />
         <Skeleton className="mt-3 h-8 w-16" />
-      </div>
+      </GlassCard>
     );
   }
   return (
-    <div className="rounded-lg border-l-4 border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+    <GlassCard glassSize="sm" className="border-l-4 border-slate-200 p-4 shadow-sm dark:border-slate-700">
       <p className="text-sm text-slate-500">{title}</p>
       <p className="mt-2 text-2xl font-semibold text-slate-400">--</p>
-    </div>
+    </GlassCard>
   );
 }
 
@@ -363,9 +364,7 @@ export default function CampaignDetailPage() {
               <Skeleton className="h-[280px] w-full" />
             ) : (
               <>
-                <div className="rounded-lg border bg-white p-4 dark:bg-slate-900">
-                  <DonutChart title="Dispositions" data={donutData} height={240} showPercentLabels />
-                </div>
+                <DonutChart title="Dispositions" data={donutData} height={240} showPercentLabels />
                 <DataTable
                   columns={[
                     { key: "disposition_name", label: "Disposition Name", sortable: true },

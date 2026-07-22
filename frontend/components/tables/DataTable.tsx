@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Download, ChevronUp, ChevronDown, Search } from "lucide-react";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 
@@ -81,16 +82,16 @@ export function DataTable<T extends Record<string, unknown>>({
 
   if (loading) {
     return (
-      <div className="card card-padding space-y-3">
+      <GlassCard className="space-y-3">
         {Array.from({ length: 5 }).map((_, i) => (
           <Skeleton key={i} className="h-11 w-full" />
         ))}
-      </div>
+      </GlassCard>
     );
   }
 
   return (
-    <div className="card overflow-hidden">
+    <GlassCard padding={false} className="overflow-hidden">
       {(searchable || exportable) && (
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-3 dark:border-slate-700/60">
           {searchable && (
@@ -221,6 +222,6 @@ export function DataTable<T extends Record<string, unknown>>({
           </div>
         </div>
       )}
-    </div>
+    </GlassCard>
   );
 }

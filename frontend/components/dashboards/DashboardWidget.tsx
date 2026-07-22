@@ -5,6 +5,7 @@ import { DonutChart } from "@/components/charts/DonutChart";
 import { BarChart } from "@/components/charts/BarChart";
 import { PercentRingChart } from "@/components/charts/PercentRingChart";
 import { KPICard } from "@/components/widgets/KPICard";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { useRealtimeThresholds } from "@/components/realtime/RealtimeThresholdProvider";
 import { KPI_THRESHOLDS } from "@/lib/periodCompare";
 import { resolveMetricTierColor, tierValueClass, tierValueClassDark } from "@/lib/realtimeMetricAlerts";
@@ -16,6 +17,23 @@ type Props = {
   liveValue?: number;
   dark?: boolean;
 };
+
+const darkShellClass = "rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm";
+
+function WidgetShell({
+  dark,
+  children,
+  className,
+}: {
+  dark?: boolean;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  if (dark) {
+    return <div className={cn(darkShellClass, className)}>{children}</div>;
+  }
+  return <GlassCard className={className}>{children}</GlassCard>;
+}
 
 export function DashboardWidgetCard({ widget, liveValue, dark }: Props) {
   const value = liveValue ?? widget.value;
@@ -29,7 +47,7 @@ export function DashboardWidgetCard({ widget, liveValue, dark }: Props) {
 
   if (widget.widget_type === "gauge") {
     return (
-      <div className={dark ? "rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm" : "card card-padding"}>
+      <WidgetShell dark={dark}>
         <GaugeChart
           value={value}
           min={widget.min ?? 0}
@@ -37,44 +55,48 @@ export function DashboardWidgetCard({ widget, liveValue, dark }: Props) {
           thresholds={widget.thresholds ?? []}
           label={widget.title}
         />
-      </div>
+      </WidgetShell>
     );
   }
 
   if (widget.widget_type === "ring") {
     return (
-      <div className={dark ? "rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm" : "card card-padding"}>
+      <WidgetShell dark={dark}>
         <PercentRingChart title={widget.title} value={value} max={widget.max ?? 100} />
-      </div>
+      </WidgetShell>
     );
   }
 
   if (widget.widget_type === "donut") {
-    return (
-      <div className={dark ? "rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm" : "card card-padding"}>
-        <DonutChart
-          title={widget.title}
-          data={widget.data ?? []}
-          centerValue={String(Math.round(value))}
-          centerLabel="Total"
-          height={220}
-          showPercentLabels
-        />
-      </div>
+    const chart = (
+      <DonutChart
+        title={widget.title}
+        data={widget.data ?? []}
+        centerValue={String(Math.round(value))}
+        centerLabel="Total"
+        height={220}
+        showPercentLabels
+      />
     );
+    if (dark) {
+      return <div className={darkShellClass}>{chart}</div>;
+    }
+    return chart;
   }
 
   if (widget.widget_type === "bar") {
-    return (
-      <div className={dark ? "rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm" : "card card-padding"}>
-        <BarChart
-          title={widget.title}
-          data={widget.data ?? []}
-          height={220}
-          horizontal={(widget.data?.length ?? 0) > 6}
-        />
-      </div>
+    const chart = (
+      <BarChart
+        title={widget.title}
+        data={widget.data ?? []}
+        height={220}
+        horizontal={(widget.data?.length ?? 0) > 6}
+      />
     );
+    if (dark) {
+      return <div className={darkShellClass}>{chart}</div>;
+    }
+    return chart;
   }
 
   const unit =

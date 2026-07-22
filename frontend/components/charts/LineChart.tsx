@@ -1,18 +1,20 @@
 "use client";
 
+import BklitLineChart from "./line-chart";
+import { Line } from "./line";
+import { Grid } from "./grid";
+import { XAxis } from "./x-axis";
+import { YAxis } from "./y-axis";
+import { ChartTooltip } from "./tooltip";
+import { ChartFrame } from "./ChartFrame";
 import {
-  CartesianGrid,
-  Legend,
-  Line,
-  LineChart as ReLineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import { Skeleton } from "@/components/ui/Skeleton";
+  BRAND_CHART_COLORS,
+  COMPACT_CHART_MARGIN,
+  pivotLineSeries,
+  type LinePoint,
+} from "./chart-data-utils";
 
-export type LinePoint = { timestamp: string; value: number; series?: string };
+export type { LinePoint };
 
 type Props = {
   data: LinePoint[];
@@ -32,73 +34,43 @@ export function LineChart({
   title,
   subtitle,
   height = 280,
-  colors = ["#1A3A6B", "#0ea5e9", "#10b981"],
-  showLegend = true,
+  colors = BRAND_CHART_COLORS,
   loading,
   hideHeader,
 }: Props) {
-  const summaryId = `chart-summary-${title.replace(/\s/g, "-")}`;
-  const seriesKeys = [...new Set(data.map((d) => d.series ?? "default"))];
-  const pivoted = data.reduce<Record<string, Record<string, number | string>>>((acc, row) => {
-    const key = row.series ?? "default";
-    if (!acc[row.timestamp]) acc[row.timestamp] = { timestamp: row.timestamp };
-    acc[row.timestamp][key] = row.value;
-    return acc;
-  }, {});
-  const chartData = Object.values(pivoted);
-
-  if (loading) {
-    return (
-      <div className="card card-padding">
-        <Skeleton className="h-5 w-40" />
-        <Skeleton className="mt-2 h-4 w-56" />
-<Skeleton className="mt-4" {...({ style: { height } } as any)} />
-      </div>
-    );
-  }
+  const { rows, seriesKeys } = pivotLineSeries(data);
+  const summary = `Line chart showing ${title}. ${data.length} data points across ${
+    seriesKeys.length > 1 ? `${seriesKeys.length} series` : "one series"
+  }.`;
 
   return (
-    <div className={hideHeader ? "" : "card card-padding"}>
-      {!hideHeader && (
-        <>
-          <h3 className="text-base font-semibold text-slate-900 dark:text-white">{title}</h3>
-          {subtitle && (
-            <p className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
-          )}
-        </>
-      )}
-      <p id={summaryId} className="sr-only">
-        Line chart showing {title}. {data.length} data points across{" "}
-        {seriesKeys.length > 1 ? `${seriesKeys.length} series` : "one series"}.
-      </p>
-      <div
-        style={{ height }}
-        aria-label={`${title} chart`}
-        aria-describedby={summaryId}
-        role="img"
-        tabIndex={0}
-        className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+    <ChartFrame
+      title={title}
+      subtitle={subtitle}
+      summary={summary}
+      height={height}
+      hideHeader={hideHeader}
+      loading={loading}
+    >
+      <BklitLineChart
+        data={rows}
+        margin={COMPACT_CHART_MARGIN}
+        status={loading ? "loading" : "ready"}
+        aspectRatio=""
+        className="h-full min-h-0 w-full"
       >
-        <ResponsiveContainer width="100%" height="100%">
-          <ReLineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" className="opacity-30" />
-            <XAxis dataKey="timestamp" tick={{ fontSize: 11 }} />
-            <YAxis tick={{ fontSize: 11 }} />
-            <Tooltip />
-            {showLegend && <Legend />}
-            {seriesKeys.map((s, i) => (
-              <Line
-                key={s}
-                type="monotone"
-                dataKey={s}
-                stroke={colors[i % colors.length]}
-                strokeWidth={2}
-                dot={false}
-              />
-            ))}
-          </ReLineChart>
-        </ResponsiveContainer>
-      </div>
-    </div>
+        <Grid horizontal vertical={false} />
+        {seriesKeys.map((seriesKey, index) => (
+          <Line
+            key={seriesKey}
+            dataKey={seriesKey}
+            stroke={colors[index % colors.length]}
+          />
+        ))}
+        <XAxis />
+        <YAxis />
+        <ChartTooltip />
+      </BklitLineChart>
+    </ChartFrame>
   );
 }

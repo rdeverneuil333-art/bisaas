@@ -2,6 +2,7 @@
 
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { GlassCard } from "@/components/ui/GlassCard";
 
 export function ErrorCard({
   message,
@@ -11,8 +12,8 @@ export function ErrorCard({
   onRetry?: () => void;
 }) {
   return (
-    <div
-      className="card card-padding flex flex-col items-center justify-center gap-4 border-critical/20 bg-critical-light/30 text-center dark:bg-critical-dark/10"
+    <GlassCard
+      className="flex flex-col items-center justify-center gap-4 border-critical/20 bg-critical-light/30 text-center dark:bg-critical-dark/10"
       role="alert"
     >
       <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-critical/10">
@@ -25,6 +26,6 @@ export function ErrorCard({
           Try again
         </Button>
       )}
-    </div>
+    </GlassCard>
   );
 }

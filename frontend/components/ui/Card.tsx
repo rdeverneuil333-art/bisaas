@@ -1,17 +1,15 @@
-import { cn } from "@/lib/utils";
+import { GlassCard } from "@/components/ui/GlassCard";
 
-type CardProps = {
-  children: React.ReactNode;
-  className?: string;
+type CardProps = React.HTMLAttributes<HTMLDivElement> & {
   interactive?: boolean;
   padding?: boolean;
 };
 
-export function Card({ children, className, interactive, padding = true }: CardProps) {
+export function Card({ children, className, interactive, padding = true, ...props }: CardProps) {
   return (
-    <div className={cn(interactive ? "card-interactive" : "card", padding && "card-padding", className)}>
+    <GlassCard interactive={interactive} padding={padding} className={className} {...props}>
       {children}
-    </div>
+    </GlassCard>
   );
 }
 

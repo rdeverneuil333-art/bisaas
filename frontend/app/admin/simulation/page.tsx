@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { apiClient } from "@/services/apiClient";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Card } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
 
 type SimulationConfig = {
@@ -317,7 +318,7 @@ export default function SimulationAdminPage() {
       </div>
 
       {/* Section 1: Status bar */}
-      <section className="rounded-lg border bg-white p-4 shadow-sm dark:bg-slate-900">
+      <Card className="shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-4">
             <span
@@ -370,10 +371,10 @@ export default function SimulationAdminPage() {
             </button>
           </div>
         </div>
-      </section>
+      </Card>
 
       {/* Section 2: Configuration */}
-      <section className="rounded-lg border bg-white p-4 shadow-sm dark:bg-slate-900">
+      <Card className="shadow-sm">
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Configuration</h2>
         <p className="mt-1 text-xs text-slate-500">
           Changes take effect on next Start or Restart. Restart clears today&apos;s live data and begins from zero.
@@ -498,10 +499,10 @@ export default function SimulationAdminPage() {
             </p>
           </div>
         </div>
-      </section>
+      </Card>
 
       {/* Section 3: Business event injection */}
-      <section className="rounded-lg border bg-white p-4 shadow-sm dark:bg-slate-900">
+      <Card className="shadow-sm">
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Inject Business Event</h2>
         {!running && (
           <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
@@ -541,10 +542,10 @@ export default function SimulationAdminPage() {
             );
           })}
         </div>
-      </section>
+      </Card>
 
       {/* Section 4: Live stats */}
-      <section className="rounded-lg border bg-white p-4 shadow-sm dark:bg-slate-900">
+      <Card className="shadow-sm">
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Live Generation Stats</h2>
         {!running ? (
           <div className="mt-4">
@@ -595,7 +596,7 @@ export default function SimulationAdminPage() {
             </div>
           </>
         )}
-      </section>
+      </Card>
     </div>
   );
 }

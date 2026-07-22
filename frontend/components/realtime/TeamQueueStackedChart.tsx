@@ -1,15 +1,13 @@
 "use client";
 
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Legend,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import BklitBarChart from "@/components/charts/bar-chart";
+import { Bar } from "@/components/charts/bar";
+import { Grid } from "@/components/charts/grid";
+import { BarXAxis } from "@/components/charts/bar-x-axis";
+import { BarYAxis } from "@/components/charts/bar-y-axis";
+import { ChartTooltip } from "@/components/charts/tooltip";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { COMPACT_CHART_MARGIN } from "@/components/charts/chart-data-utils";
 
 export type TeamQueueRow = {
   team_name: string;
@@ -24,28 +22,34 @@ type Props = {
 export function TeamQueueStackedChart({ data }: Props) {
   if (data.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center rounded-xl border bg-white text-sm text-slate-500 dark:bg-slate-900">
+      <GlassCard className="flex h-64 items-center justify-center text-sm text-slate-500">
         No inbound queue activity by team
-      </div>
+      </GlassCard>
     );
   }
 
   return (
-    <div className="h-64 rounded-xl border bg-white p-3 shadow-sm dark:bg-slate-900">
+    <GlassCard glassSize="sm" className="h-64 p-3 shadow-sm">
       <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
         Inbound by team — queued vs on call
       </p>
-      <ResponsiveContainer width="100%" height="90%">
-        <BarChart data={data} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-          <XAxis dataKey="team_name" tick={{ fontSize: 11 }} interval={0} angle={-12} textAnchor="end" height={50} />
-          <YAxis allowDecimals={false} tick={{ fontSize: 11 }} width={32} />
-          <Tooltip />
-          <Legend wrapperStyle={{ fontSize: 12 }} />
-          <Bar dataKey="queued" name="Queued" stackId="a" fill="#f59e0b" radius={[0, 0, 0, 0]} />
-          <Bar dataKey="bridged" name="On Call" stackId="a" fill="#2563eb" radius={[4, 4, 0, 0]} />
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
+      <div className="h-[calc(100%-1.5rem)] w-full">
+        <BklitBarChart
+          data={data}
+          xDataKey="team_name"
+          margin={{ ...COMPACT_CHART_MARGIN, bottom: 48 }}
+          stacked
+          aspectRatio=""
+          className="h-full min-h-0 w-full"
+        >
+          <Grid horizontal vertical={false} />
+          <Bar dataKey="queued" fill="#f59e0b" stroke="#f59e0b" />
+          <Bar dataKey="bridged" fill="#1a7ac1" stroke="#1a7ac1" />
+          <BarXAxis showAllLabels={false} maxLabels={8} />
+          <BarYAxis />
+          <ChartTooltip />
+        </BklitBarChart>
+      </div>
+    </GlassCard>
   );
 }

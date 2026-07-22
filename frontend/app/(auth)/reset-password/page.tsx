@@ -2,7 +2,6 @@
 
 import { FormEvent, Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Lock } from "lucide-react";
 import toast from "react-hot-toast";
 import { isAxiosError } from "axios";
 import { AuthError, AuthLoading, AuthShell } from "@/components/auth/AuthShell";
@@ -75,7 +74,6 @@ function ResetPasswordContent() {
       heroTitle="Secure your account."
       heroDescription="Use a unique password with at least 8 characters to protect your analytics workspace."
       heroBadge="Passwords are never stored in plain text"
-      heroIcon={<Lock className="h-6 w-6 text-white" />}
     >
       <form onSubmit={onSubmit} className="space-y-4">
         <div>
