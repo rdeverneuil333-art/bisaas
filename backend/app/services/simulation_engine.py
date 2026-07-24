@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 
 CAMPAIGN_ID = uuid.UUID("00000000-0000-0000-0000-000000000003")
 
+OUTBOUND_TEAMS = frozenset({"Collections", "Retentions"})
+SIM_MIN_WALL_CLOCK = 2.0
+SIM_MAX_WALL_CLOCK = 15.0
+
 TEAM_QUEUE_NAMES = {
     "Inbound Sales": "Inbound Sales",
     "Technical Support": "Technical Support",
@@ -287,7 +291,7 @@ class SimulationEngine:
         if planned_total <= 0:
             planned_total = 1
         wall_clock = planned_total / max(self.config.speed_multiplier, 0.01)
-        wall_clock = min(max(wall_clock, 1.0), 3600.0)
+        wall_clock = min(max(wall_clock, SIM_MIN_WALL_CLOCK), SIM_MAX_WALL_CLOCK)
         try:
             await asyncio.sleep(wall_clock)
         except asyncio.CancelledError:
@@ -348,10 +352,40 @@ class SimulationEngine:
             hold_time = int(total * 0.10)
             wrap_time = int(total * 0.15)
             return talk_time, hold_time, wrap_time
-        talk_time = random.randint(90, 210)
-        hold_time = random.randint(0, 30) if random.random() < 0.2 else 0
-        wrap_time = random.randint(15, 45)
+        talk_time = random.randint(12, 35)
+        hold_time = random.randint(0, 8) if random.random() < 0.15 else 0
+        wrap_time = random.randint(5, 15)
         return talk_time, hold_time, wrap_time
+
+    def _is_outbound_interaction(self) -> bool:
+        rate = max(0.0, min(1.0, self.config.outbound_rate))
+        return random.random() < rate
+
+    def _agents_for_teams(self, pool: list[Agent], team_names: set[str]) -> list[Agent]:
+        return [agent for agent in pool if (agent.team_name or "") in team_names]
+
+    def _sample_survey_outcomes(self) -> tuple[float | None, int | None, bool]:
+        outcome_csat = None
+        if random.random() < 0.55:
+            if self._is_low_csat_active():
+                outcome_csat = float(random.choices([1, 2, 3, 4, 5], weights=[30, 25, 20, 15, 10], k=1)[0])
+            else:
+                outcome_csat = float(random.choices([1, 2, 3, 4, 5], weights=[2, 4, 10, 30, 54], k=1)[0])
+
+        outcome_nps = (
+            random.choices(range(11), weights=[1, 1, 1, 2, 2, 3, 4, 5, 10, 12, 20], k=1)[0]
+            if random.random() < 0.35
+            else None
+        )
+        outcome_fcr = random.random() < 0.72
+        return outcome_csat, outcome_nps, outcome_fcr
+
+    def _pick_outbound_no_contact_disposition(
+        self, disposition_by_name: dict[str, Disposition]
+    ) -> tuple[Disposition | None, str]:
+        chosen_name = random.choices(["No Answer", "Voicemail"], weights=[70, 30], k=1)[0]
+        picked = disposition_by_name.get(chosen_name)
+        return picked, chosen_name
 
     async def _generate_interaction(self) -> None:
         settings = get_settings()
@@ -380,9 +414,25 @@ class SimulationEngine:
             if not pool:
                 pool = agents[:1]
 
-            agent = random.choice(pool)
-            team_name = agent.team_name or "Inbound Sales"
-            queue_name = TEAM_QUEUE_NAMES.get(team_name, "Inbound Sales")
+            is_outbound_campaign = self._is_outbound_interaction()
+            if is_outbound_campaign:
+                outbound_pool = self._agents_for_teams(pool, OUTBOUND_TEAMS)
+                if not outbound_pool:
+                    outbound_pool = self._agents_for_teams(agents, OUTBOUND_TEAMS)
+                agent = random.choice(outbound_pool or pool)
+                team_name = agent.team_name if agent.team_name in OUTBOUND_TEAMS else "Collections"
+                queue_name = TEAM_QUEUE_NAMES.get(team_name, "Collections")
+                direction = "outbound"
+                campaign_id = CAMPAIGN_ID
+                abandoned = random.random() < 0.32
+            else:
+                agent = random.choice(pool)
+                team_name = agent.team_name or "Inbound Sales"
+                queue_name = TEAM_QUEUE_NAMES.get(team_name, "Inbound Sales")
+                direction = "inbound"
+                campaign_id = None
+                is_outbound_campaign = False
+                abandoned = random.random() < self._effective_abandon_rate()
 
             queue_result = await session.execute(
                 select(Queue).where(
@@ -418,7 +468,6 @@ class SimulationEngine:
             tenant = await session.get(Tenant, self.config.tenant_id)
             sla_seconds, short_abandon = self._load_realtime_thresholds(tenant)
 
-            abandoned = random.random() < self._effective_abandon_rate()
             interaction_id = uuid.uuid4()
             external_id = str(uuid.uuid4())
             started_at = datetime.now(timezone.utc)
@@ -435,44 +484,40 @@ class SimulationEngine:
             fcr = None
             disposition_id = None
             disposition_name = None
-            direction = "inbound"
-            campaign_id = None
-            is_outbound_campaign = False
             right_party_contact = None
             resolution_status = None
             pending_outcome: dict[str, Any] | None = None
+            queue_time = 0
 
             if abandoned:
-                queue_time = self._sample_queue_time(
-                    abandoned=True, sla_seconds=sla_seconds, short_abandon=short_abandon
-                )
-                ended_at = started_at + timedelta(seconds=queue_time)
+                if is_outbound_campaign:
+                    ring_time = random.randint(12, 40)
+                    ended_at = started_at + timedelta(seconds=ring_time)
+                    duration = ring_time
+                    picked, fallback_name = self._pick_outbound_no_contact_disposition(disposition_by_name)
+                    disposition_name = picked.name if picked else fallback_name
+                    disposition_id = picked.disposition_id if picked else None
+                else:
+                    queue_time = self._sample_queue_time(
+                        abandoned=True, sla_seconds=sla_seconds, short_abandon=short_abandon
+                    )
+                    ended_at = started_at + timedelta(seconds=queue_time)
+                    duration = queue_time
             else:
                 planned_talk, planned_hold, planned_wrap = self._sample_handle_times()
-                talk_time = 0
-                hold_time = 0
-                wrap_time = 0
-                queue_time = self._sample_queue_time(
-                    abandoned=False, sla_seconds=sla_seconds, short_abandon=short_abandon
+                queue_time = (
+                    random.randint(2, 8)
+                    if is_outbound_campaign
+                    else self._sample_queue_time(
+                        abandoned=False, sla_seconds=sla_seconds, short_abandon=short_abandon
+                    )
                 )
 
                 answered_at = started_at + timedelta(seconds=queue_time + ring_time)
                 duration = None
                 ended_at = None
 
-                outcome_csat = None
-                if random.random() < 0.35:
-                    if self._is_low_csat_active():
-                        outcome_csat = float(random.choices([1, 2, 3, 4, 5], weights=[30, 25, 20, 15, 10], k=1)[0])
-                    else:
-                        outcome_csat = float(random.choices([1, 2, 3, 4, 5], weights=[2, 4, 10, 30, 54], k=1)[0])
-
-                outcome_nps = (
-                    random.choices(range(11), weights=[1, 1, 1, 2, 2, 3, 4, 5, 10, 12, 20], k=1)[0]
-                    if random.random() < 0.25
-                    else None
-                )
-                outcome_fcr = random.random() < 0.72
+                outcome_csat, outcome_nps, outcome_fcr = self._sample_survey_outcomes()
                 picked = _pick_disposition(team_name, disposition_by_name)
                 pending_outcome = {
                     "disposition_id": picked.disposition_id if picked else None,
@@ -486,13 +531,8 @@ class SimulationEngine:
                     "wrap_time": planned_wrap,
                 }
 
-                is_outbound_campaign = (
-                    team_name in ("Collections", "Retentions")
-                    and random.random() < self.config.outbound_rate
-                )
-                direction = "outbound" if is_outbound_campaign else "inbound"
-                campaign_id = CAMPAIGN_ID if is_outbound_campaign else None
-                right_party_contact = random.random() < 0.60 if is_outbound_campaign else None
+                if is_outbound_campaign:
+                    right_party_contact = random.random() < 0.62
 
             interaction = Interaction(
                 interaction_id=interaction_id,

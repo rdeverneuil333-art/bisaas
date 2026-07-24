@@ -11,6 +11,8 @@ export interface BarYAxisProps {
   showAllLabels?: boolean;
   /** Maximum number of labels to show. Default: 20 */
   maxLabels?: number;
+  /** Max pixel width for each label. Defaults to the chart left margin minus padding. */
+  labelMaxWidth?: number;
 }
 
 interface BarYAxisLabelProps {
@@ -18,6 +20,7 @@ interface BarYAxisLabelProps {
   y: number;
   bandHeight: number;
   isHovered: boolean;
+  labelMaxWidth: number;
 }
 
 function BarYAxisLabel({
@@ -25,6 +28,7 @@ function BarYAxisLabel({
   y,
   bandHeight,
   isHovered,
+  labelMaxWidth,
 }: BarYAxisLabelProps) {
   return (
     <div
@@ -46,7 +50,8 @@ function BarYAxisLabel({
           opacity: 0.7,
           color: "var(--chart-label, var(--color-zinc-500))",
         }}
-        style={{ maxWidth: 70 }}
+        style={{ maxWidth: labelMaxWidth }}
+        title={label.length * 7 > labelMaxWidth ? label : undefined}
         transition={{ duration: 0.15 }}
       >
         {label}
@@ -78,10 +83,12 @@ export function BarYAxis(props: BarYAxisProps) {
 const BarYAxisInner = memo(function BarYAxisInner({
   showAllLabels = true,
   maxLabels = 20,
+  labelMaxWidth: labelMaxWidthProp,
   container,
 }: BarYAxisProps & { container: HTMLDivElement }) {
   const { margin, barScale, bandWidth, barXAccessor, data, hoveredBarIndex } =
     useChart();
+  const labelMaxWidth = labelMaxWidthProp ?? Math.max(48, margin.left - 12);
 
   // Generate labels for each bar
   const labelsToShow = useMemo(() => {
@@ -129,6 +136,7 @@ const BarYAxisInner = memo(function BarYAxisInner({
           isHovered={hoveredBarIndex === item.index}
           key={`${item.label}-${item.y}`}
           label={item.label}
+          labelMaxWidth={labelMaxWidth}
           y={item.y}
         />
       ))}

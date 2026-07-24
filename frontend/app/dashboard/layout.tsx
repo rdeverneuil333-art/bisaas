@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
 import { OnboardingScreen } from "@/components/onboarding/OnboardingScreen";
+import { useAuthReady } from "@/hooks/useAuthReady";
 import { useAuthStore } from "@/stores/authStore";
 import { useTenantStore } from "@/stores/tenantStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -13,8 +14,8 @@ import { cn } from "@/lib/utils";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const authReady = useAuthReady();
   const accessToken = useAuthStore((s) => s.accessToken);
-  const user = useAuthStore((s) => s.user);
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const { tenant, connectors, setTenant, setConnectors, setAgents, setQueues, hasActiveConnectors } = useTenantStore();
   const [connectorsLoaded, setConnectorsLoaded] = useState(false);
@@ -29,6 +30,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }, []);
 
   useEffect(() => {
+    if (!authReady) return;
     if (!accessToken) {
       router.replace("/login");
       return;
@@ -75,9 +77,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         setConnectorsLoaded(true);
       }
     })();
-  }, [accessToken, router, setTenant, setConnectors, setAgents, setQueues]);
+  }, [authReady, accessToken, router, setTenant, setConnectors, setAgents, setQueues]);
 
-  if (!accessToken) {
+  if (!authReady || !accessToken) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-mesh-light dark:bg-mesh-dark">
         <div className="h-8 w-8 animate-spin rounded-full border-2 border-brand-600 border-t-transparent" />
@@ -92,7 +94,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <Sidebar />
       <div
         className={cn(
-          "flex h-screen min-h-0 min-w-0 flex-col overflow-hidden transition-[padding] duration-300",
+          "relative z-0 flex h-screen min-h-0 min-w-0 flex-col overflow-hidden transition-[padding] duration-300",
           sidebarOpen ? "pl-64" : "pl-[72px]"
         )}
       >
@@ -102,7 +104,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             {showOnboarding ? (
               <OnboardingScreen tenantName={tenant?.name ?? "CCPulse"} />
             ) : (
-              children
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[240px] items-center justify-center">
+                    <div className="h-8 w-8 animate-spin rounded-full border-2 border-brand-600 border-t-transparent" />
+                  </div>
+                }
+              >
+                {children}
+              </Suspense>
             )}
           </div>
         </main>

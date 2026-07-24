@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import {
@@ -120,16 +119,18 @@ function NavLink({
 
   if (external) {
     return (
-      <Link href={href} target="_blank" rel="noopener noreferrer" className={className} aria-label={label}>
+      <a href={href} target="_blank" rel="noopener noreferrer" className={className} aria-label={label}>
         {content}
-      </Link>
+      </a>
     );
   }
 
+  // Native anchors bypass Next.js Link interception so navigation still works
+  // if the client router is busy (e.g. slicer URL sync via router.replace).
   return (
-    <Link href={href} className={className} aria-current={active ? "page" : undefined} aria-label={label}>
+    <a href={href} className={className} aria-current={active ? "page" : undefined} aria-label={label}>
       {content}
-    </Link>
+    </a>
   );
 }
 
@@ -208,7 +209,7 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        "fixed inset-y-0 left-0 z-40 flex h-screen max-h-screen flex-col overflow-hidden bg-sidebar-gradient text-slate-200 shadow-nav transition-[width] duration-300",
+        "fixed inset-y-0 left-0 z-[100] flex h-screen max-h-screen flex-col overflow-hidden bg-sidebar-gradient text-slate-200 shadow-nav transition-[width] duration-300",
         sidebarOpen ? "w-64" : "w-[72px]"
       )}
       aria-label="Main navigation"
@@ -269,9 +270,9 @@ export function Sidebar() {
             onToggle={() => setDashboardsExpanded((prev) => !prev)}
           >
             {DASHBOARD_LINKS.map((item) => (
-              <NavLink key={item.href} {...item} collapsed={!sidebarOpen} external />
+              <NavLink key={item.href} {...item} collapsed={!sidebarOpen} />
             ))}
-            <NavLink {...WALLBOARD_LINK} collapsed={!sidebarOpen} external />
+            <NavLink {...WALLBOARD_LINK} collapsed={!sidebarOpen} />
           </CollapsibleNavSection>
         )}
 

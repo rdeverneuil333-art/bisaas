@@ -38,6 +38,9 @@ const config: Config = {
         good: { DEFAULT: "#10b981", light: "#d1fae5", dark: "#047857" },
         warn: { DEFAULT: "#f59e0b", light: "#fef3c7", dark: "#b45309" },
         critical: { DEFAULT: "#ef4444", light: "#fee2e2", dark: "#b91c1c" },
+        "chart-tooltip-background": "var(--chart-tooltip-background)",
+        "chart-tooltip-foreground": "var(--chart-tooltip-foreground)",
+        "chart-tooltip-muted": "var(--chart-tooltip-muted)",
       },
       boxShadow: {
         soft: "0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px rgba(15, 23, 42, 0.06)",

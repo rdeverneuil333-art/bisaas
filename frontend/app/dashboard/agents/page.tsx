@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
+import { Plug, Search, Users } from "lucide-react";
 import { LineChart } from "@/components/charts/LineChart";
 import { BarChart } from "@/components/charts/BarChart";
 import { DataTable } from "@/components/tables/DataTable";
@@ -10,14 +11,19 @@ import { KPICard } from "@/components/widgets/KPICard";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { SlicerBar } from "@/components/slicers/SlicerBar";
 import { useUiStore } from "@/stores/uiStore";
+import { useTenantStore } from "@/stores/tenantStore";
 import { apiClient } from "@/services/apiClient";
 import { buildFilterParams } from "@/hooks/useMetrics";
+import { usePageSlicers } from "@/hooks/usePageSlicers";
+import { mergeSlicerWithGlobalFilters } from "@/lib/slicerFilters";
 import { formatDuration, formatInTenantTimezone } from "@/lib/utils";
-import { useTenantStore } from "@/stores/tenantStore";
 
 type AgentRow = Record<string, unknown>;
 type TrendPoint = { timestamp: string; value: number; series?: string };
+
+const SLICER_KEYS = ["team_names", "agent_search", "connector_ids"] as const;
 
 const DRAWER_TABS = ["Overview", "Trends", "Interactions", "Dispositions"] as const;
 type DrawerTab = (typeof DRAWER_TABS)[number];
@@ -262,7 +268,27 @@ export default function AgentsPage() {
   const setPageTitle = useUiStore((s) => s.setPageTitle);
   const [selected, setSelected] = useState<AgentRow | null>(null);
   const dateRange = useUiStore((s) => s.dateRange);
-  const filters = useUiStore((s) => s.selectedFilters);
+  const globalFilters = useUiStore((s) => s.selectedFilters);
+  const connectors = useTenantStore((s) => s.connectors);
+
+  const { values, setSlicerValue, clearAll, toApiParams, hasActiveSlicers } = usePageSlicers(
+    [...SLICER_KEYS],
+    { apiKeys: ["team_names", "connector_ids"] }
+  );
+
+  const effectiveFilters = useMemo(
+    () => mergeSlicerWithGlobalFilters(globalFilters, toApiParams()),
+    [globalFilters, values, toApiParams]
+  );
+
+  const apiParams = useMemo(() => {
+    const base = buildFilterParams(dateRange, effectiveFilters);
+    const slicer = toApiParams();
+    return {
+      ...base,
+      team_names: slicer.team_names,
+    };
+  }, [dateRange, effectiveFilters, values, toApiParams]);
 
   const {
     data: agents,
@@ -271,11 +297,9 @@ export default function AgentsPage() {
     error,
     refetch,
   } = useQuery({
-    queryKey: ["agents-list", dateRange, filters],
+    queryKey: ["agents-list", dateRange, effectiveFilters, values.team_names, values.connector_ids],
     queryFn: async () => {
-      const { data: res } = await apiClient.get("/metrics/agents", {
-        params: buildFilterParams(dateRange, filters),
-      });
+      const { data: res } = await apiClient.get("/metrics/agents", { params: apiParams });
       if (!Array.isArray(res)) throw new Error("Invalid agents response");
       return res;
     },
@@ -292,14 +316,66 @@ export default function AgentsPage() {
     if (match) setSelected(match);
   }, [searchParams, agents]);
 
-  const tableData = (agents ?? []).map((row: AgentRow) => ({
-    ...row,
-    name: row.agent_name ?? row.name,
-    team: row.team_name ?? row.team,
-    calls_handled: row.total_interactions ?? row.calls_handled,
-    aht: row.avg_handle_time ?? row.aht,
-    csat: row.csat_avg ?? row.csat,
-  }));
+  const teamOptions = useMemo(() => {
+    const teams = new Set<string>();
+    for (const row of agents ?? []) {
+      const team = String((row as AgentRow).team_name ?? (row as AgentRow).team ?? "").trim();
+      if (team) teams.add(team);
+    }
+    return [...teams].sort().map((t) => ({ value: t, label: t }));
+  }, [agents]);
+
+  const slicerConfigs = useMemo(
+    () => [
+      {
+        key: "team_names",
+        label: "Team",
+        type: "multi-select" as const,
+        icon: <Users className="h-3.5 w-3.5" />,
+        options: teamOptions,
+        loading: isLoading,
+      },
+      {
+        key: "agent_search",
+        label: "Search agents",
+        type: "text-search" as const,
+        icon: <Search className="h-3.5 w-3.5" />,
+        placeholder: "Search by name...",
+      },
+      {
+        key: "connector_ids",
+        label: "Connector",
+        type: "multi-select" as const,
+        icon: <Plug className="h-3.5 w-3.5" />,
+        options: connectors.map((c) => ({
+          value: c.connector_id,
+          label: c.display_name ?? c.platform,
+        })),
+      },
+    ],
+    [teamOptions, isLoading, connectors]
+  );
+
+  const searchTerm = (values.agent_search?.[0] ?? "").trim().toLowerCase();
+
+  const tableData = useMemo(() => {
+    let rows = (agents ?? []).map((row: AgentRow) => ({
+      ...row,
+      name: row.agent_name ?? row.name,
+      team: row.team_name ?? row.team,
+      calls_handled: row.total_interactions ?? row.calls_handled,
+      aht: row.avg_handle_time ?? row.aht,
+      csat: row.csat_avg ?? row.csat,
+    }));
+    if (searchTerm) {
+      rows = rows.filter((row) =>
+        String(row.name ?? "")
+          .toLowerCase()
+          .includes(searchTerm)
+      );
+    }
+    return rows;
+  }, [agents, searchTerm]);
 
   if (isError) {
     return (
@@ -312,35 +388,50 @@ export default function AgentsPage() {
 
   return (
     <div className="space-y-4">
-      <DataTable
-        columns={[
-          { key: "name", label: "Agent Name", sortable: true },
-          { key: "team", label: "Team", sortable: true },
-          { key: "calls_handled", label: "Calls Handled", sortable: true },
-          {
-            key: "aht",
-            label: "AHT",
-            sortable: true,
-            render: (r) => formatDuration(Number(r.aht)),
-          },
-          { key: "avg_queue_time", label: "Avg Queue Time", sortable: true },
-          { key: "fcr_rate", label: "FCR Rate", sortable: true },
-          { key: "csat", label: "CSAT Avg", sortable: true },
-          { key: "transfer_rate", label: "Transfer Rate", sortable: true },
-          { key: "contacts_per_hour", label: "Contacts/Hour", sortable: true },
-        ]}
-        data={tableData}
-        loading={isLoading}
-        onRowClick={setSelected}
-        exportable
+      <SlicerBar
+        slicers={slicerConfigs}
+        values={values}
+        onChange={setSlicerValue}
+        onClear={clearAll}
+        className="-mx-5 mb-0 md:-mx-8"
       />
+
+      {hasActiveSlicers && !isLoading && tableData.length === 0 ? (
+        <EmptyState
+          title="No data for selected filters"
+          description="Try adjusting your slicers or clear filters to see results."
+        />
+      ) : (
+        <DataTable
+          columns={[
+            { key: "name", label: "Agent Name", sortable: true },
+            { key: "team", label: "Team", sortable: true },
+            { key: "calls_handled", label: "Calls Handled", sortable: true },
+            {
+              key: "aht",
+              label: "AHT",
+              sortable: true,
+              render: (r) => formatDuration(Number(r.aht)),
+            },
+            { key: "avg_queue_time", label: "Avg Queue Time", sortable: true },
+            { key: "fcr_rate", label: "FCR Rate", sortable: true },
+            { key: "csat", label: "CSAT Avg", sortable: true },
+            { key: "transfer_rate", label: "Transfer Rate", sortable: true },
+            { key: "contacts_per_hour", label: "Contacts/Hour", sortable: true },
+          ]}
+          data={tableData}
+          loading={isLoading}
+          onRowClick={setSelected}
+          exportable
+        />
+      )}
 
       {selected && (
         <AgentDrawer
           agent={selected}
           onClose={() => setSelected(null)}
           dateRange={dateRange}
-          filters={filters}
+          filters={effectiveFilters}
         />
       )}
     </div>

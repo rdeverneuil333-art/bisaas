@@ -658,7 +658,7 @@ export function LiveLineChart({
     <div
       className={cn("relative w-full", className)}
       ref={containerRef}
-      style={{ height: 300, touchAction: "none", ...style }}
+      style={{ height: "100%", minHeight: 0, touchAction: "none", ...style }}
     >
       <ParentSize debounceTime={10}>
         {({ width, height }) => (

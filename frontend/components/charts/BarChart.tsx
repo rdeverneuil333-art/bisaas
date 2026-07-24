@@ -7,11 +7,13 @@ import { BarXAxis } from "./bar-x-axis";
 import { BarYAxis } from "./bar-y-axis";
 import { ChartTooltip } from "./tooltip";
 import { ChartFrame } from "./ChartFrame";
+import { ChartSeriesLegend } from "./ChartSeriesLegend";
 import {
   BRAND_CHART_COLORS,
   COMPACT_CHART_MARGIN,
   toBarChartRows,
   type BarPoint,
+  type ChartMargin,
 } from "./chart-data-utils";
 
 export type { BarPoint };
@@ -24,8 +26,10 @@ type Props = {
   stacked?: boolean;
   colors?: string[];
   height?: number;
+  margin?: ChartMargin;
   loading?: boolean;
   showPercentLabels?: boolean;
+  showLegend?: boolean;
   hideHeader?: boolean;
 };
 
@@ -37,13 +41,16 @@ export function BarChart({
   stacked,
   colors = BRAND_CHART_COLORS,
   height = 280,
+  margin = COMPACT_CHART_MARGIN,
   loading,
   hideHeader,
+  showLegend = false,
 }: Props) {
   const { rows, seriesKeys, multiSeries } = toBarChartRows(data);
   const summary = multiSeries
-    ? `${title}: stacked bar chart with ${seriesKeys.length} series across ${data.length} data points.`
-    : `${title}: bar chart showing ${data.length} categories.`;
+    ? `${title}: stacked bar chart with ${seriesKeys.length} series across ${rows.length} categories.`
+    : `${title}: bar chart showing ${rows.length} categories.`;
+  const isHorizontal = Boolean(horizontal);
 
   return (
     <ChartFrame
@@ -53,12 +60,17 @@ export function BarChart({
       height={height}
       hideHeader={hideHeader}
       loading={loading}
+      headerExtra={
+        showLegend && multiSeries ? (
+          <ChartSeriesLegend seriesKeys={seriesKeys} colors={colors} className="pt-1" />
+        ) : undefined
+      }
     >
       <BklitBarChart
         data={rows}
         xDataKey="label"
-        margin={COMPACT_CHART_MARGIN}
-        orientation={horizontal ? "horizontal" : "vertical"}
+        margin={margin}
+        orientation={isHorizontal ? "horizontal" : "vertical"}
         stacked={Boolean(stacked && multiSeries)}
         status={loading ? "loading" : "ready"}
         aspectRatio=""
@@ -77,8 +89,11 @@ export function BarChart({
         ) : (
           <Bar dataKey="value" fill={colors[0]} stroke={colors[0]} />
         )}
-        <BarXAxis />
-        <BarYAxis />
+        {isHorizontal ? (
+          <BarYAxis showAllLabels labelMaxWidth={margin.left - 12} />
+        ) : (
+          <BarXAxis showAllLabels maxLabels={24} />
+        )}
         <ChartTooltip />
       </BklitBarChart>
     </ChartFrame>

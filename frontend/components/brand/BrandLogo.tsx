@@ -1,7 +1,6 @@
 "use client";
 
 import Image from "next/image";
-import Link from "next/link";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -52,6 +51,7 @@ export function BrandLogo({
         height={MARK_SIZE}
         className={cn("h-10 w-10 shrink-0", className)}
         priority={priority}
+        unoptimized
       />
     ) : variant === "compact" && surface === "light" ? (
       <div className={cn("flex items-center gap-3", className)}>
@@ -63,6 +63,7 @@ export function BrandLogo({
           className="h-9 w-9 shrink-0"
           aria-hidden
           priority={priority}
+          unoptimized
         />
         <LogoWordmark />
       </div>
@@ -74,6 +75,7 @@ export function BrandLogo({
         height={LOGO_HEIGHT}
         className={cn("h-9 w-auto max-w-full", className)}
         priority={priority}
+        unoptimized
       />
     ) : (
       <Image
@@ -87,14 +89,15 @@ export function BrandLogo({
           className
         )}
         priority={priority}
+        unoptimized
       />
     );
 
   if (href) {
     return (
-      <Link href={href} className="block min-w-0" aria-label="CCPulse home">
+      <a href={href} className="block min-w-0" aria-label="CCPulse home">
         {image}
-      </Link>
+      </a>
     );
   }
 

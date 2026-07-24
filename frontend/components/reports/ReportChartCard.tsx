@@ -1,10 +1,16 @@
 "use client";
 
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import { Download } from "lucide-react";
 import { LineChart } from "@/components/charts/LineChart";
 import { BarChart } from "@/components/charts/BarChart";
 import { DonutChart } from "@/components/charts/DonutChart";
+import {
+  computeReportBarLayout,
+  computeReportLineLayout,
+  type BarPoint,
+  type LinePoint,
+} from "@/components/charts/chart-data-utils";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
@@ -20,12 +26,37 @@ type Props = {
 export function ReportChartCard({ chartConfig, loading, reportName = "report" }: Props) {
   const chartRef = useRef<HTMLDivElement>(null);
 
+  const barPoints = useMemo<BarPoint[]>(() => {
+    if (!chartConfig || chartConfig.chart_type !== "bar") return [];
+    return chartConfig.data.map((d) => ({
+      label: String(d.label ?? ""),
+      value: Number(d.value),
+      series: d.series,
+    }));
+  }, [chartConfig]);
+
+  const linePoints = useMemo<LinePoint[]>(() => {
+    if (!chartConfig || chartConfig.chart_type !== "line") return [];
+    return chartConfig.data.map((d) => ({
+      timestamp: String(d.timestamp ?? ""),
+      value: Number(d.value),
+      series: d.series,
+    }));
+  }, [chartConfig]);
+
+  const barLayout = useMemo(() => {
+    const multiSeries = (chartConfig?.series_count ?? 1) > 1;
+    return computeReportBarLayout(barPoints, { multiSeries });
+  }, [barPoints, chartConfig?.series_count]);
+
+  const lineLayout = useMemo(() => computeReportLineLayout(linePoints), [linePoints]);
+
   if (loading) {
     return (
       <Card className="mb-4">
         <Skeleton className="h-5 w-48" />
         <Skeleton className="mt-2 h-4 w-64" />
-        <Skeleton className="mt-4 h-[280px] w-full" />
+        <Skeleton className="mt-4 h-[300px] w-full" />
       </Card>
     );
   }
@@ -36,6 +67,7 @@ export function ReportChartCard({ chartConfig, loading, reportName = "report" }:
 
   const dateStamp = new Date().toISOString().slice(0, 10);
   const safeName = reportName.replace(/[^\w\-]+/g, "_");
+  const showLegend = chartConfig.series_count > 1;
 
   const onDownload = () => {
     if (!chartRef.current) return;
@@ -58,26 +90,21 @@ export function ReportChartCard({ chartConfig, loading, reportName = "report" }:
         {chartConfig.chart_type === "line" && (
           <LineChart
             title=""
-            data={chartConfig.data.map((d) => ({
-              timestamp: String(d.timestamp ?? ""),
-              value: Number(d.value),
-              series: d.series,
-            }))}
-            height={280}
-            showLegend={chartConfig.series_count > 1}
+            data={linePoints}
+            height={lineLayout.height}
+            margin={lineLayout.margin}
+            showLegend={showLegend}
             hideHeader
           />
         )}
         {chartConfig.chart_type === "bar" && (
           <BarChart
             title=""
-            data={chartConfig.data.map((d) => ({
-              label: String(d.label ?? ""),
-              value: Number(d.value),
-              series: d.series,
-            }))}
-            height={280}
-            horizontal={chartConfig.data.length > 8}
+            data={barPoints}
+            height={barLayout.height}
+            margin={barLayout.margin}
+            horizontal={barLayout.horizontal}
+            showLegend={showLegend}
             hideHeader
           />
         )}
@@ -89,8 +116,9 @@ export function ReportChartCard({ chartConfig, loading, reportName = "report" }:
               value: Number(d.value),
               color: d.color ?? ["#1A3A6B", "#2563eb", "#3b82f6", "#60a5fa", "#93c5fd", "#cbd5e1"][i % 6],
             }))}
-            height={240}
+            height={300}
             hideHeader
+            fillContainer
             showPercentLabels
           />
         )}

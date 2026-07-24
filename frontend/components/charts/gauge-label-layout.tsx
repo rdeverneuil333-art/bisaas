@@ -55,14 +55,14 @@ export function GaugeLabelShell({
         label={defaultLabel}
         labelClassName={cn(
           chartCenterLabelClassName,
-          "text-[length:var(--chart-foreground-muted)]"
+          "text-slate-500 dark:text-slate-400"
         )}
         prefix={prefix}
         suffix={suffix}
         value={centerValue}
         valueClassName={cn(
           chartCenterValueClassName,
-          "text-[length:var(--chart-foreground)]"
+          "text-slate-900 dark:text-white"
         )}
       />
     </div>

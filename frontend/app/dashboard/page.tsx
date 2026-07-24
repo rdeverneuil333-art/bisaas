@@ -1,21 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Plug, PhoneIncoming, Radio } from "lucide-react";
 import { KPICard } from "@/components/widgets/KPICard";
 import { LineChart } from "@/components/charts/LineChart";
 import { BarChart } from "@/components/charts/BarChart";
 import { DataTable } from "@/components/tables/DataTable";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { Card } from "@/components/ui/Card";
 import { AgentDetailDrawer } from "@/components/agents/AgentDetailDrawer";
+import { SlicerBar } from "@/components/slicers/SlicerBar";
 import { useUiStore } from "@/stores/uiStore";
-import {
-  useHandleTimeDistribution,
-  useKpiSparklines,
-  useMetricsSummaryCompare,
-  useTopAgents,
-  useVolumeTrend,
-} from "@/hooks/useMetrics";
+import { useTenantStore } from "@/stores/tenantStore";
+import { usePageSlicers } from "@/hooks/usePageSlicers";
+import { useExecutiveOverviewData } from "@/hooks/useExecutiveOverviewData";
+import { CHANNEL_OPTIONS, mergeSlicerWithGlobalFilters } from "@/lib/slicerFilters";
 import { KPI_THRESHOLDS, percentChange, trendDirection } from "@/lib/periodCompare";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { DateRangePicker } from "@/components/layout/DateRangePicker";
@@ -44,35 +44,40 @@ function kpiTrend(
   };
 }
 
+const SLICER_KEYS = ["connector_ids", "queue_ids", "channels"] as const;
+
 export default function ExecutiveOverviewPage() {
   const setPageTitle = useUiStore((s) => s.setPageTitle);
   const dateRange = useUiStore((s) => s.dateRange);
+  const globalFilters = useUiStore((s) => s.selectedFilters);
+  const connectors = useTenantStore((s) => s.connectors);
+  const queues = useTenantStore((s) => s.queues);
   const [selectedAgent, setSelectedAgent] = useState<AgentRow | null>(null);
-  const { current, previous, isLoading: compareLoading } = useMetricsSummaryCompare();
+
+  const { values, setSlicerValue, clearAll, toApiParams, hasActiveSlicers } = usePageSlicers([
+    ...SLICER_KEYS,
+  ]);
+
+  const effectiveFilters = useMemo(
+    () => mergeSlicerWithGlobalFilters(globalFilters, toApiParams()),
+    [globalFilters, values, toApiParams]
+  );
+
+  const {
+    current,
+    previous,
+    compareLoading,
+    volume,
+    buckets,
+    agents,
+    sparklines,
+  } = useExecutiveOverviewData(effectiveFilters);
+
   const kpis = current.data;
   const prevKpis = previous.data;
   const kpiLoading = current.isLoading || compareLoading;
   const kpiError = current.isError;
   const refetchKpis = current.refetch;
-  const sparklines = useKpiSparklines();
-  const {
-    data: volume,
-    isLoading: volLoading,
-    isError: volError,
-    refetch: refetchVol,
-  } = useVolumeTrend();
-  const {
-    data: buckets,
-    isLoading: bucketLoading,
-    isError: bucketError,
-    refetch: refetchBuckets,
-  } = useHandleTimeDistribution();
-  const {
-    data: agents,
-    isLoading: agentsLoading,
-    isError: agentsError,
-    refetch: refetchAgents,
-  } = useTopAgents();
 
   useEffect(() => {
     setPageTitle("Executive Overview");
@@ -80,11 +85,44 @@ export default function ExecutiveOverviewPage() {
 
   const subtitle = `${new Date(dateRange.from).toLocaleDateString()} – ${new Date(dateRange.to).toLocaleDateString()}`;
 
+  const slicerConfigs = useMemo(
+    () => [
+      {
+        key: "connector_ids",
+        label: "Connector",
+        type: "multi-select" as const,
+        icon: <Plug className="h-3.5 w-3.5" />,
+        options: connectors.map((c) => ({
+          value: c.connector_id,
+          label: c.display_name ?? c.platform,
+        })),
+      },
+      {
+        key: "queue_ids",
+        label: "Queue",
+        type: "multi-select" as const,
+        icon: <PhoneIncoming className="h-3.5 w-3.5" />,
+        options: queues.map((q) => ({
+          value: q.queue_id,
+          label: q.name ?? q.queue_id,
+        })),
+      },
+      {
+        key: "channels",
+        label: "Channel",
+        type: "multi-select" as const,
+        icon: <Radio className="h-3.5 w-3.5" />,
+        options: [...CHANNEL_OPTIONS],
+      },
+    ],
+    [connectors, queues]
+  );
+
   if (kpiError) {
     return <ErrorCard message="Could not load dashboard metrics." onRetry={() => void refetchKpis()} />;
   }
 
-  const agentRows = (agents ?? []).map((row: Record<string, unknown>) => ({
+  const agentRows = (agents.data ?? []).map((row: Record<string, unknown>) => ({
     agent_id: row.agent_id,
     name: row.agent_name ?? row.name,
     team: row.team_name ?? row.team,
@@ -104,8 +142,29 @@ export default function ExecutiveOverviewPage() {
     { key: "fcr_rate", title: "FCR Rate", unit: "percent" as const },
   ];
 
+  const noData =
+    hasActiveSlicers &&
+    !kpiLoading &&
+    kpiVal(kpis?.total_interactions) === 0 &&
+    (agents.data ?? []).length === 0;
+
   return (
     <div className="space-y-6">
+      <SlicerBar
+        slicers={slicerConfigs}
+        values={values}
+        onChange={setSlicerValue}
+        onClear={clearAll}
+        className="-mx-5 mb-0 md:-mx-8"
+      />
+
+      {noData ? (
+        <EmptyState
+          title="No data for selected filters"
+          description="Try adjusting your slicers or clear filters to see results."
+        />
+      ) : null}
+
       <Card
         aria-label="Reporting period"
         className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between md:p-5"
@@ -149,21 +208,21 @@ export default function ExecutiveOverviewPage() {
 
       <div className="grid gap-4 lg:grid-cols-5">
         <div className="lg:col-span-3">
-          {volError ? (
-            <ErrorCard message="Could not load volume trend." onRetry={() => void refetchVol()} />
+          {volume.isError ? (
+            <ErrorCard message="Could not load volume trend." onRetry={() => void volume.refetch()} />
           ) : (
-            <LineChart title="Volume Trend" subtitle={subtitle} data={volume ?? []} loading={volLoading} showLegend />
+            <LineChart title="Volume Trend" subtitle={subtitle} data={volume.data ?? []} loading={volume.isLoading} showLegend />
           )}
         </div>
         <div className="lg:col-span-2">
-          {bucketError ? (
-            <ErrorCard message="Could not load handle time distribution." onRetry={() => void refetchBuckets()} />
+          {buckets.isError ? (
+            <ErrorCard message="Could not load handle time distribution." onRetry={() => void buckets.refetch()} />
           ) : (
             <BarChart
               title="Handle Time Distribution"
               subtitle={subtitle}
-              data={buckets ?? []}
-              loading={bucketLoading}
+              data={buckets.data ?? []}
+              loading={buckets.isLoading}
               showPercentLabels
             />
           )}
@@ -172,8 +231,8 @@ export default function ExecutiveOverviewPage() {
 
       <section aria-label="Top agents by CSAT">
         <SectionHeader title="Top Agents" description="Ranked by CSAT score for the selected period" />
-        {agentsError ? (
-          <ErrorCard message="Could not load agent rankings." onRetry={() => void refetchAgents()} />
+        {agents.isError ? (
+          <ErrorCard message="Could not load agent rankings." onRetry={() => void agents.refetch()} />
         ) : (
           <DataTable
             columns={[
@@ -191,7 +250,7 @@ export default function ExecutiveOverviewPage() {
               { key: "abandon_rate", label: "Abandon Rate", sortable: true },
             ]}
             data={agentRows as Record<string, unknown>[]}
-            loading={agentsLoading}
+            loading={agents.isLoading}
             pagination={false}
             onRowClick={(row) => setSelectedAgent(row as AgentRow)}
           />

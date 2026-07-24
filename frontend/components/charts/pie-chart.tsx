@@ -193,7 +193,10 @@ const PieChartCore = memo(function PieChartCore({
   // Calculate radii with padding based on hover offset to prevent clipping
   const padding = hoverOffset;
   const outerRadius = center - padding;
-  const innerRadius = innerRadiusProp;
+  const innerRadius =
+    innerRadiusProp > 0 && innerRadiusProp <= 1
+      ? outerRadius * innerRadiusProp
+      : innerRadiusProp;
 
   // Calculate total value
   const totalValue = useMemo(

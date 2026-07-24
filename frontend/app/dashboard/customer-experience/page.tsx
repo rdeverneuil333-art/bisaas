@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Plug, PhoneIncoming, Radio, Star } from "lucide-react";
 import { GaugeChart } from "@/components/charts/GaugeChart";
 import { PercentRingChart } from "@/components/charts/PercentRingChart";
 import { BarChart } from "@/components/charts/BarChart";
@@ -10,40 +11,102 @@ import { LineChart } from "@/components/charts/LineChart";
 import { KPICard } from "@/components/widgets/KPICard";
 import { DataTable } from "@/components/tables/DataTable";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { Card } from "@/components/ui/Card";
 import { SectionHeader } from "@/components/ui/SectionHeader";
+import { SlicerBar } from "@/components/slicers/SlicerBar";
 import { useUiStore } from "@/stores/uiStore";
-import {
-  useCxMetrics,
-  useFcrTrend,
-  useRepeatContactTrend,
-  buildFilterParams,
-} from "@/hooks/useMetrics";
+import { useTenantStore } from "@/stores/tenantStore";
+import { buildFilterParams } from "@/hooks/useMetrics";
+import { usePageSlicers } from "@/hooks/usePageSlicers";
+import { CHANNEL_OPTIONS, CSAT_MIN_OPTIONS, mergeSlicerWithGlobalFilters } from "@/lib/slicerFilters";
 import { apiClient } from "@/services/apiClient";
 import { percentChange, previousPeriodRange, trendDirection } from "@/lib/periodCompare";
+
+const SLICER_KEYS = ["queue_ids", "channels", "connector_ids", "csat_min"] as const;
 
 export default function CustomerExperiencePage() {
   const setPageTitle = useUiStore((s) => s.setPageTitle);
   const dateRange = useUiStore((s) => s.dateRange);
-  const filters = useUiStore((s) => s.selectedFilters);
+  const globalFilters = useUiStore((s) => s.selectedFilters);
+  const queues = useTenantStore((s) => s.queues);
+  const connectors = useTenantStore((s) => s.connectors);
   const subtitle = `${new Date(dateRange.from).toLocaleDateString()} – ${new Date(dateRange.to).toLocaleDateString()}`;
   const prevRange = previousPeriodRange(dateRange.from, dateRange.to);
-  const params = buildFilterParams(dateRange, filters);
 
-  const { data: cx, isLoading, isError, refetch } = useCxMetrics();
+  const { values, setSlicerValue, clearAll, toApiParams, hasActiveSlicers } = usePageSlicers(
+    [...SLICER_KEYS],
+    { apiKeys: ["queue_ids", "channels", "connector_ids"] }
+  );
+
+  const effectiveFilters = useMemo(
+    () => mergeSlicerWithGlobalFilters(globalFilters, toApiParams()),
+    [globalFilters, values, toApiParams]
+  );
+
+  const params = useMemo(() => buildFilterParams(dateRange, effectiveFilters), [dateRange, effectiveFilters]);
+
+  const { data: cx, isLoading, isError, refetch } = useQuery({
+    queryKey: ["metrics-cx", dateRange, effectiveFilters],
+    queryFn: async () => {
+      const { data } = await apiClient.get("/metrics/cx", { params });
+      return data as {
+        csat_avg: number;
+        nps_score: number;
+        fcr_rate: number;
+        survey_response_rate: number;
+        repeat_contact_count: number;
+        repeat_contact_rate: number;
+        repeat_by_queue: { label: string; count: number; rate: number }[];
+        repeat_by_channel: { label: string; count: number; rate: number }[];
+        csat_distribution: { label: string; value: number }[];
+        nps_breakdown: {
+          promoter_pct: number;
+          neutral_pct: number;
+          detractor_pct: number;
+          promoter_count?: number;
+          passive_count?: number;
+          detractor_count?: number;
+        };
+      };
+    },
+    refetchInterval: 30_000,
+  });
+
   const {
     data: trend,
     isError: trendError,
     refetch: refetchTrend,
-  } = useFcrTrend();
+  } = useQuery({
+    queryKey: ["metrics-fcr-trend", dateRange, effectiveFilters],
+    queryFn: async () => {
+      const { data } = await apiClient.get("/metrics/trend", {
+        params: { ...params, metric: "fcr", interval: "day" },
+      });
+      if (!Array.isArray(data)) throw new Error("Invalid FCR trend response");
+      return data as { timestamp: string; value: number }[];
+    },
+    refetchInterval: 30_000,
+  });
+
   const {
     data: repeatTrend,
     isError: repeatTrendError,
     refetch: refetchRepeatTrend,
-  } = useRepeatContactTrend();
+  } = useQuery({
+    queryKey: ["metrics-repeat-contact-trend", dateRange, effectiveFilters],
+    queryFn: async () => {
+      const { data } = await apiClient.get("/metrics/trend", {
+        params: { ...params, metric: "repeat_contact", interval: "day" },
+      });
+      if (!Array.isArray(data)) throw new Error("Invalid repeat contact trend response");
+      return data as { timestamp: string; value: number }[];
+    },
+    refetchInterval: 30_000,
+  });
 
   const { data: prevCx } = useQuery({
-    queryKey: ["metrics-cx-prev", prevRange, filters],
+    queryKey: ["metrics-cx-prev", prevRange, effectiveFilters],
     queryFn: async () => {
       const { data } = await apiClient.get("/metrics/cx", {
         params: { ...params, date_from: prevRange.from, date_to: prevRange.to },
@@ -56,10 +119,10 @@ export default function CustomerExperiencePage() {
   });
 
   const { data: surveys = [], isError: surveysError, refetch: refetchSurveys } = useQuery({
-    queryKey: ["cx-surveys", dateRange, filters],
+    queryKey: ["cx-surveys", dateRange, effectiveFilters],
     queryFn: async () => {
       const { data } = await apiClient.get("/interactions", {
-        params: { ...buildFilterParams(dateRange, filters), limit: 100 },
+        params: { ...params, limit: 100 },
       });
       const items = (data.items ?? []) as {
         interaction_id: string;
@@ -84,10 +147,10 @@ export default function CustomerExperiencePage() {
     isError: repeatContactsError,
     refetch: refetchRepeatContacts,
   } = useQuery({
-    queryKey: ["cx-repeat-contacts", dateRange, filters],
+    queryKey: ["cx-repeat-contacts", dateRange, effectiveFilters],
     queryFn: async () => {
       const { data } = await apiClient.get("/interactions", {
-        params: { ...buildFilterParams(dateRange, filters), repeat_contact: true, limit: 20 },
+        params: { ...params, repeat_contact: true, limit: 20 },
       });
       const items = (data.items ?? []) as {
         interaction_id: string;
@@ -110,6 +173,49 @@ export default function CustomerExperiencePage() {
 
   useEffect(() => setPageTitle("Customer Experience"), [setPageTitle]);
 
+  const csatMin = values.csat_min?.[0] ? Number(values.csat_min[0]) : undefined;
+  const filteredSurveys = useMemo(() => {
+    if (!csatMin) return surveys;
+    return surveys.filter((row) => Number(row.score ?? 0) >= csatMin);
+  }, [surveys, csatMin]);
+
+  const slicerConfigs = useMemo(
+    () => [
+      {
+        key: "queue_ids",
+        label: "Queue",
+        type: "multi-select" as const,
+        icon: <PhoneIncoming className="h-3.5 w-3.5" />,
+        options: queues.map((q) => ({ value: q.queue_id, label: q.name ?? q.queue_id })),
+      },
+      {
+        key: "channels",
+        label: "Channel",
+        type: "multi-select" as const,
+        icon: <Radio className="h-3.5 w-3.5" />,
+        options: [...CHANNEL_OPTIONS],
+      },
+      {
+        key: "connector_ids",
+        label: "Connector",
+        type: "multi-select" as const,
+        icon: <Plug className="h-3.5 w-3.5" />,
+        options: connectors.map((c) => ({
+          value: c.connector_id,
+          label: c.display_name ?? c.platform,
+        })),
+      },
+      {
+        key: "csat_min",
+        label: "Min CSAT",
+        type: "single-select" as const,
+        icon: <Star className="h-3.5 w-3.5" />,
+        options: [...CSAT_MIN_OPTIONS],
+      },
+    ],
+    [queues, connectors]
+  );
+
   const npsDonutData = useMemo(() => {
     const nps = cx?.nps_breakdown;
     if (!nps) return [];
@@ -117,9 +223,24 @@ export default function CustomerExperiencePage() {
     const passiveCount = nps.passive_count ?? nps.neutral_pct ?? 0;
     const detractorCount = nps.detractor_count ?? nps.detractor_pct ?? 0;
     return [
-      { label: "Promoters", value: promoterCount, color: "#16a34a" },
-      { label: "Passives", value: passiveCount, color: "#d97706" },
-      { label: "Detractors", value: detractorCount, color: "#dc2626" },
+      {
+        label: "Promoters",
+        value: promoterCount,
+        color: "#16a34a",
+        description: "Scores 9–10 — loyal customers likely to recommend you",
+      },
+      {
+        label: "Passives",
+        value: passiveCount,
+        color: "#d97706",
+        description: "Scores 7–8 — satisfied but less enthusiastic",
+      },
+      {
+        label: "Detractors",
+        value: detractorCount,
+        color: "#dc2626",
+        description: "Scores 0–6 — unhappy customers at risk of churn",
+      },
     ];
   }, [cx?.nps_breakdown]);
 
@@ -157,6 +278,21 @@ export default function CustomerExperiencePage() {
 
   return (
     <div className="space-y-8">
+      <SlicerBar
+        slicers={slicerConfigs}
+        values={values}
+        onChange={setSlicerValue}
+        onClear={clearAll}
+        className="-mx-5 mb-0 md:-mx-8"
+      />
+
+      {hasActiveSlicers && !isLoading && !cx ? (
+        <EmptyState
+          title="No data for selected filters"
+          description="Try adjusting your slicers or clear filters to see results."
+        />
+      ) : null}
+
       <div className="grid gap-6 md:grid-cols-3">
         <Card className="flex min-h-[220px] items-center justify-center">
           {isLoading ? (
@@ -186,6 +322,7 @@ export default function CustomerExperiencePage() {
         <Card>
           <PercentRingChart
             title="Survey Response Rate"
+            centerLabel="Response rate"
             value={cx?.survey_response_rate ?? 0}
             loading={isLoading}
           />
@@ -312,7 +449,7 @@ export default function CustomerExperiencePage() {
               { key: "score", label: "Score", sortable: true },
               { key: "timestamp", label: "Timestamp", sortable: true },
             ]}
-            data={surveys}
+            data={filteredSurveys}
             pagination={false}
             loading={isLoading}
           />

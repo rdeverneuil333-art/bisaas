@@ -3,13 +3,18 @@
 import { useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
+import { Filter, PhoneOutgoing } from "lucide-react";
 import { KPICard } from "@/components/widgets/KPICard";
 import { DataTable } from "@/components/tables/DataTable";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { SlicerBar } from "@/components/slicers/SlicerBar";
 import { useUiStore } from "@/stores/uiStore";
 import { buildFilterParams } from "@/hooks/useMetrics";
+import { usePageSlicers } from "@/hooks/usePageSlicers";
+import { CAMPAIGN_STATUS_OPTIONS, CAMPAIGN_TYPE_OPTIONS } from "@/lib/slicerFilters";
 import { apiClient } from "@/services/apiClient";
 import { formatDuration, formatPercent } from "@/lib/utils";
 
@@ -33,6 +38,8 @@ type OverviewMetrics = {
   dials_per_hour?: number;
   callbacks_set?: number;
 };
+
+const SLICER_KEYS = ["status", "campaign_type"] as const;
 
 function StatusBadge({ status }: { status: string }) {
   const cls =
@@ -68,37 +75,77 @@ export default function OutboundPage() {
   const setPageTitle = useUiStore((s) => s.setPageTitle);
   const dateRange = useUiStore((s) => s.dateRange);
   const filters = useUiStore((s) => s.selectedFilters);
-  const params = buildFilterParams(dateRange, filters);
+  const baseParams = buildFilterParams(dateRange, filters);
+
+  const { values, setSlicerValue, clearAll, toApiParams, hasActiveSlicers } = usePageSlicers(
+    [...SLICER_KEYS],
+    {
+      defaults: { status: ["active"] },
+      apiKeys: ["status"],
+    }
+  );
+
+  const status = toApiParams().status?.[0];
+  const typeFilter = values.campaign_type ?? [];
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["campaigns-outbound", dateRange, filters],
+    queryKey: ["campaigns-outbound", dateRange, filters, status],
     queryFn: async () => {
       const { data: res } = await apiClient.get<{ items: CampaignRow[]; overview?: OverviewMetrics }>(
         "/campaigns",
-        { params }
+        {
+          params: {
+            ...baseParams,
+            ...(status ? { status } : {}),
+          },
+        }
       );
       return res;
     },
+    refetchInterval: 30_000,
   });
 
   useEffect(() => setPageTitle("Outbound Performance"), [setPageTitle]);
 
   const overview = data?.overview;
-  const tableRows = useMemo(
-    () =>
-      (data?.items ?? []).map((row) => ({
-        ...row,
-        contact_rate_display: row.contact_rate != null ? formatPercent(row.contact_rate) : "—",
-        rpc_rate_display:
-          row.right_party_contact_rate != null ? formatPercent(row.right_party_contact_rate) : "—",
-        conversion_rate_display:
-          row.conversion_rate != null ? formatPercent(row.conversion_rate) : "--",
-        avg_handle_display:
-          row.avg_outbound_handle_time != null
-            ? formatDuration(row.avg_outbound_handle_time)
-            : "—",
-      })),
-    [data?.items]
+
+  const tableRows = useMemo(() => {
+    let rows = (data?.items ?? []).map((row) => ({
+      ...row,
+      contact_rate_display: row.contact_rate != null ? formatPercent(row.contact_rate) : "—",
+      rpc_rate_display:
+        row.right_party_contact_rate != null ? formatPercent(row.right_party_contact_rate) : "—",
+      conversion_rate_display:
+        row.conversion_rate != null ? formatPercent(row.conversion_rate) : "--",
+      avg_handle_display:
+        row.avg_outbound_handle_time != null
+          ? formatDuration(row.avg_outbound_handle_time)
+          : "—",
+    }));
+    if (typeFilter.length) {
+      rows = rows.filter((row) => typeFilter.includes(row.campaign_type));
+    }
+    return rows;
+  }, [data?.items, typeFilter]);
+
+  const slicerConfigs = useMemo(
+    () => [
+      {
+        key: "status",
+        label: "Status",
+        type: "single-select" as const,
+        icon: <Filter className="h-3.5 w-3.5" />,
+        options: [...CAMPAIGN_STATUS_OPTIONS],
+      },
+      {
+        key: "campaign_type",
+        label: "Type",
+        type: "multi-select" as const,
+        icon: <PhoneOutgoing className="h-3.5 w-3.5" />,
+        options: [...CAMPAIGN_TYPE_OPTIONS],
+      },
+    ],
+    []
   );
 
   if (isError) {
@@ -107,6 +154,14 @@ export default function OutboundPage() {
 
   return (
     <div className="space-y-6">
+      <SlicerBar
+        slicers={slicerConfigs}
+        values={values}
+        onChange={setSlicerValue}
+        onClear={clearAll}
+        className="-mx-5 mb-0 md:-mx-8"
+      />
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <KPICard title="Total Dials" value={Number(overview?.total_dials ?? 0)} loading={isLoading} />
         <KPICard
@@ -139,7 +194,12 @@ export default function OutboundPage() {
         <KPICard title="Callbacks Set" value={Number(overview?.callbacks_set ?? 0)} loading={isLoading} />
       </div>
 
-      {isLoading ? (
+      {hasActiveSlicers && !isLoading && tableRows.length === 0 ? (
+        <EmptyState
+          title="No data for selected filters"
+          description="Try adjusting your slicers or clear filters to see results."
+        />
+      ) : isLoading ? (
         <div className="space-y-2 rounded-lg border p-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-10 w-full" />

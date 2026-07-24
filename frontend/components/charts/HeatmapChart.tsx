@@ -1,9 +1,21 @@
 "use client";
 
+import { useMemo } from "react";
+import BklitHeatmapChart from "@/components/charts/heatmap/heatmap-chart";
+import { HeatmapCells } from "@/components/charts/heatmap/heatmap-cells";
+import { HeatmapYAxis } from "@/components/charts/heatmap/heatmap-y-axis";
+import { HeatmapLegend } from "@/components/charts/heatmap/heatmap-legend";
+import { HeatmapTooltip } from "@/components/charts/heatmap/heatmap-tooltip";
+import { HourHeatmapXAxis } from "@/components/charts/heatmap/hour-heatmap-x-axis";
+import {
+  buildHourDayHeatmapColorScale,
+  heatmapHourDayTooltipLabel,
+  toHourDayHeatmapColumns,
+  type HourDayHeatmapPoint,
+} from "@/components/charts/heatmap/hour-day-data";
 import { GlassCard } from "@/components/ui/GlassCard";
-export type HeatmapPoint = { hour: number; day: string; value: number };
 
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export type HeatmapPoint = HourDayHeatmapPoint;
 
 type Props = {
   data: HeatmapPoint[];
@@ -11,61 +23,62 @@ type Props = {
   subtitle?: string;
   colorScale: [string, string, string];
   height?: number;
+  valueSuffix?: string;
+  loading?: boolean;
 };
 
-export function HeatmapChart({ data, title, subtitle, colorScale, height = 320 }: Props) {
-  const max = Math.max(...data.map((d) => d.value), 1);
-  const cell = (hour: number, day: string) =>
-    data.find((d) => d.hour === hour && d.day === day)?.value ?? 0;
-
-  const interp = (v: number) => {
-    if (v <= max * 0.33) return colorScale[0];
-    if (v <= max * 0.66) return colorScale[1];
-    return colorScale[2];
-  };
-
+export function HeatmapChart({
+  data,
+  title,
+  subtitle,
+  colorScale,
+  height = 320,
+  valueSuffix = "%",
+  loading,
+}: Props) {
+  const columns = useMemo(() => toHourDayHeatmapColumns(data), [data]);
+  const colorFn = useMemo(
+    () => buildHourDayHeatmapColorScale(data, colorScale),
+    [colorScale, data]
+  );
+  const max = useMemo(() => Math.max(...data.map((point) => point.value), 1), [data]);
   const summaryId = `heatmap-${title.replace(/\s/g, "-")}`;
 
   return (
-    <GlassCard>
+    <GlassCard className="overflow-hidden">
       <h3 className="font-semibold">{title}</h3>
-      {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
+      {subtitle ? <p className="text-xs text-slate-500">{subtitle}</p> : null}
       <p id={summaryId} className="sr-only">
         Heatmap of {title}. Values range from 0 to {max.toFixed(1)} across hours and days of week.
       </p>
       <div
-        className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-        style={{ minHeight: height }}
+        className="relative mt-3 min-h-0 overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        style={{ height }}
         aria-label={`${title} chart`}
         aria-describedby={summaryId}
         role="img"
         tabIndex={0}
       >
-        <svg width="100%" height={height} viewBox="0 0 700 320">
-          {DAYS.map((day, di) =>
-            Array.from({ length: 24 }, (_, hour) => {
-              const v = cell(hour, day);
-              return (
-                <rect
-                  key={`${day}-${hour}`}
-                  x={60 + hour * 26}
-                  y={30 + di * 38}
-                  width={24}
-                  height={32}
-                  fill={interp(v)}
-                  rx={2}
-                >
-                  <title>{`${day} ${hour}:00 — ${v.toFixed(1)}%`}</title>
-                </rect>
-              );
-            })
-          )}
-          {DAYS.map((d, i) => (
-            <text key={d} x={8} y={50 + i * 38} fontSize={11} fill="currentColor">
-              {d}
-            </text>
-          ))}
-        </svg>
+        <BklitHeatmapChart
+          data={columns}
+          weekStartDay={1}
+          layout="fill"
+          colorScale={colorFn}
+          margin={{ top: 8, right: 12, bottom: 28, left: 36 }}
+          gap={2}
+          status={loading ? "loading" : "ready"}
+          className="h-full min-h-0 w-full"
+        >
+          <HeatmapCells />
+          <HeatmapYAxis tickFilter="all" labelFormat="full" />
+          <HourHeatmapXAxis every={3} />
+          <HeatmapLegend variant="gradient" />
+          <HeatmapTooltip
+            formatLabel={(count, date) =>
+              heatmapHourDayTooltipLabel(count, date, valueSuffix)
+            }
+          />
+        </BklitHeatmapChart>
       </div>
     </GlassCard>
   );

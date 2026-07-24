@@ -328,11 +328,17 @@ async def heatmap(
     date_from: datetime = Query(...),
     date_to: datetime = Query(...),
     connector_ids: Optional[List[str]] = Query(default=None),
+    queue_ids: Optional[List[str]] = Query(default=None),
+    channels: Optional[List[str]] = Query(default=None),
     user: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
     session: AsyncSession = Depends(get_session),
 ) -> List[Dict[str, Any]]:
     filters = MetricFilters(
-        date_from=date_from, date_to=date_to, connector_ids=connector_ids
+        date_from=date_from,
+        date_to=date_to,
+        connector_ids=connector_ids,
+        queue_ids=queue_ids,
+        channels=channels,
     )
     engine = MetricsEngine(session)
     metric_key = {
@@ -360,6 +366,7 @@ async def agents_metrics(
     sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
     limit: int = Query(default=50, ge=1, le=500),
     connector_ids: Optional[List[str]] = Query(default=None),
+    team_names: Optional[List[str]] = Query(default=None),
     user: UserModel = Depends(get_current_user),
     _: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
     session: AsyncSession = Depends(get_session),
@@ -398,6 +405,8 @@ async def agents_metrics(
     )
     if connector_uuid_filter:
         stmt = stmt.where(Interaction.connector_id.in_(connector_uuid_filter))
+    if team_names:
+        stmt = stmt.where(Interaction.team_name.in_(team_names))
     stmt = await bu.apply_bu_filter(stmt, user, Interaction, session)
     rows = (await session.execute(stmt)).mappings().all()
 
@@ -429,6 +438,7 @@ async def queues_metrics(
     date_from: datetime = Query(...),
     date_to: datetime = Query(...),
     connector_ids: Optional[List[str]] = Query(default=None),
+    channels: Optional[List[str]] = Query(default=None),
     user: UserModel = Depends(get_current_user),
     _: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
     session: AsyncSession = Depends(get_session),
@@ -486,6 +496,8 @@ async def queues_metrics(
     )
     if connector_uuid_filter:
         stmt = stmt.where(Interaction.connector_id.in_(connector_uuid_filter))
+    if channels:
+        stmt = stmt.where(Interaction.channel.in_(channels))
     stmt = await bu.apply_bu_filter(stmt, user, Interaction, session)
     stmt = await bu.apply_bu_filter(stmt, user, Queue, session)
     rows = (await session.execute(stmt)).mappings().all()

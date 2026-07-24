@@ -14,6 +14,7 @@ from sqlalchemy import select, update, delete
 from app.core.security import get_current_user, require_roles
 from app.db.models import SavedReport, User as UserModel
 from app.db.session import get_session
+from app.services.report_drilldown import get_report_drilldown
 from app.services.report_service import export_report, list_report_templates, run_report_with_chart
 from app.metrics.compatibility import validate_report_selection
 
@@ -193,6 +194,34 @@ async def view_report_endpoint(
         "chart_config": chart_config,
         "generated_at": generated_at.isoformat() + "Z",
     }
+
+
+@router.get("/{report_id}/drill-down")
+async def report_drilldown_endpoint(
+    report_id: str,
+    metric: str = Query(..., min_length=1),
+    row: Optional[str] = Query(default=None, description="JSON object with row dimension values"),
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: Optional[str] = Query(default=None),
+    user: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
+    session: AsyncSession = Depends(get_session),
+) -> Dict[str, Any]:
+    rid = uuid.UUID(report_id)
+    stmt = select(SavedReport).where(SavedReport.tenant_id == user.tenant_id, SavedReport.report_id == rid)
+    report = (await session.execute(stmt)).scalar_one_or_none()
+    if not report:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    _validate_report_config(report.config or {})
+    return await get_report_drilldown(
+        report,
+        user.tenant_id,
+        session,
+        user,
+        metric_id=metric,
+        row_json=row,
+        limit=limit,
+        cursor=cursor,
+    )
 
 
 @router.get("/{report_id}/export")

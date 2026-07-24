@@ -1,23 +1,42 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueries } from "@tanstack/react-query";
+import { Plug, Radio } from "lucide-react";
 import { KPICard } from "@/components/widgets/KPICard";
 import { LineChart } from "@/components/charts/LineChart";
 import { BarChart } from "@/components/charts/BarChart";
 import { HeatmapChart } from "@/components/charts/HeatmapChart";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { SlicerBar } from "@/components/slicers/SlicerBar";
 import { useUiStore } from "@/stores/uiStore";
+import { useTenantStore } from "@/stores/tenantStore";
 import { apiClient } from "@/services/apiClient";
-import { buildFilterParams, useQueueSlaTrends } from "@/hooks/useMetrics";
+import { buildFilterParams } from "@/hooks/useMetrics";
+import { usePageSlicers } from "@/hooks/usePageSlicers";
+import { CHANNEL_OPTIONS, mergeSlicerWithGlobalFilters } from "@/lib/slicerFilters";
 
 type TrendPoint = { timestamp: string; value: number; series?: string };
+
+const SLICER_KEYS = ["channels", "connector_ids"] as const;
 
 export default function QueuesPage() {
   const setPageTitle = useUiStore((s) => s.setPageTitle);
   const dateRange = useUiStore((s) => s.dateRange);
-  const filters = useUiStore((s) => s.selectedFilters);
+  const globalFilters = useUiStore((s) => s.selectedFilters);
+  const connectors = useTenantStore((s) => s.connectors);
+
+  const { values, setSlicerValue, clearAll, toApiParams, hasActiveSlicers } = usePageSlicers([
+    ...SLICER_KEYS,
+  ]);
+
+  const effectiveFilters = useMemo(
+    () => mergeSlicerWithGlobalFilters(globalFilters, toApiParams()),
+    [globalFilters, values, toApiParams]
+  );
+
+  const apiParams = useMemo(() => buildFilterParams(dateRange, effectiveFilters), [dateRange, effectiveFilters]);
 
   const {
     data: queues,
@@ -26,11 +45,9 @@ export default function QueuesPage() {
     error,
     refetch,
   } = useQuery({
-    queryKey: ["queues-metrics", dateRange, filters],
+    queryKey: ["queues-metrics", dateRange, effectiveFilters],
     queryFn: async () => {
-      const { data } = await apiClient.get("/metrics/queues", {
-        params: buildFilterParams(dateRange, filters),
-      });
+      const { data } = await apiClient.get("/metrics/queues", { params: apiParams });
       if (!Array.isArray(data)) throw new Error("Invalid queues response");
       return data as Record<string, unknown>[];
     },
@@ -46,7 +63,39 @@ export default function QueuesPage() {
     [queues]
   );
 
-  const slaTrend = useQueueSlaTrends(queueList);
+  const sortedQueues = useMemo(() => {
+    const copy = [...queueList];
+    copy.sort((a, b) => (b.calls_offered ?? 0) - (a.calls_offered ?? 0));
+    return copy.length > 8 ? copy.slice(0, 10) : copy;
+  }, [queueList]);
+
+  const slaQueries = useQueries({
+    queries: sortedQueues.map((q) => ({
+      queryKey: ["queue-sla-trends", q.queue_id, dateRange, effectiveFilters],
+      queryFn: async () => {
+        const { data } = await apiClient.get("/metrics/trend", {
+          params: {
+            ...apiParams,
+            metric: "sla",
+            interval: "day",
+            queue_ids: [q.queue_id],
+          },
+        });
+        const points = Array.isArray(data) ? data : [];
+        return points.map((p: { timestamp: string; value: number }) => ({
+          timestamp: p.timestamp,
+          value: p.value,
+          series: q.queue_name,
+        }));
+      },
+      enabled: queueList.length > 0,
+    })),
+  });
+
+  const slaTrendData = useMemo(() => slaQueries.flatMap((q) => q.data ?? []), [slaQueries]);
+  const slaTrendLoading = slaQueries.some((q) => q.isLoading);
+  const slaTrendError = slaQueries.some((q) => q.isError);
+  const showVolumeNote = queueList.length > 8;
 
   const {
     data: volumeByQueue,
@@ -54,13 +103,13 @@ export default function QueuesPage() {
     isError: volError,
     refetch: refetchVol,
   } = useQuery({
-    queryKey: ["queue-volume-30min", dateRange, filters, queueList],
+    queryKey: ["queue-volume-30min", dateRange, effectiveFilters, queueList],
     enabled: queueList.length > 0,
     queryFn: async () => {
       try {
         const { data } = await apiClient.get<TrendPoint[]>("/metrics/trend", {
           params: {
-            ...buildFilterParams(dateRange, filters),
+            ...apiParams,
             metric: "volume",
             group_by: "queue",
             interval: "30min",
@@ -77,7 +126,7 @@ export default function QueuesPage() {
         queueList.map(async (q) => {
           const { data } = await apiClient.get<TrendPoint[]>("/metrics/trend", {
             params: {
-              ...buildFilterParams(dateRange, filters),
+              ...apiParams,
               metric: "volume",
               interval: "hour",
               queue_ids: [q.queue_id],
@@ -96,10 +145,10 @@ export default function QueuesPage() {
     isError: heatmapError,
     refetch: refetchHeatmap,
   } = useQuery({
-    queryKey: ["queues-heatmap", dateRange, filters],
+    queryKey: ["queues-heatmap", dateRange, effectiveFilters],
     queryFn: async () => {
       const { data } = await apiClient.get("/metrics/heatmap", {
-        params: { ...buildFilterParams(dateRange, filters), metric: "abandon_rate" },
+        params: { ...apiParams, metric: "abandon_rate" },
       });
       if (!Array.isArray(data)) throw new Error("Invalid heatmap response");
       return data;
@@ -109,6 +158,29 @@ export default function QueuesPage() {
   useEffect(() => setPageTitle("Queue Performance"), [setPageTitle]);
 
   const subtitle = `${new Date(dateRange.from).toLocaleDateString()} – ${new Date(dateRange.to).toLocaleDateString()}`;
+
+  const slicerConfigs = useMemo(
+    () => [
+      {
+        key: "channels",
+        label: "Channel",
+        type: "single-select" as const,
+        icon: <Radio className="h-3.5 w-3.5" />,
+        options: [...CHANNEL_OPTIONS],
+      },
+      {
+        key: "connector_ids",
+        label: "Connector",
+        type: "multi-select" as const,
+        icon: <Plug className="h-3.5 w-3.5" />,
+        options: connectors.map((c) => ({
+          value: c.connector_id,
+          label: c.display_name ?? c.platform,
+        })),
+      },
+    ],
+    [connectors]
+  );
 
   if (isError) {
     return (
@@ -120,7 +192,25 @@ export default function QueuesPage() {
   }
 
   if (!isLoading && (queues ?? []).length === 0) {
-    return <EmptyState title="No queue data" description="No calls were offered to queues in this period." />;
+    return (
+      <div className="space-y-4">
+        <SlicerBar
+          slicers={slicerConfigs}
+          values={values}
+          onChange={setSlicerValue}
+          onClear={clearAll}
+          className="-mx-5 mb-0 md:-mx-8"
+        />
+        <EmptyState
+          title={hasActiveSlicers ? "No data for selected filters" : "No queue data"}
+          description={
+            hasActiveSlicers
+              ? "Try adjusting your slicers or clear filters to see results."
+              : "No calls were offered to queues in this period."
+          }
+        />
+      </div>
+    );
   }
 
   const volumeBar = (volumeByQueue ?? []).map((p) => ({
@@ -132,6 +222,14 @@ export default function QueuesPage() {
 
   return (
     <div className="space-y-6">
+      <SlicerBar
+        slicers={slicerConfigs}
+        values={values}
+        onChange={setSlicerValue}
+        onClear={clearAll}
+        className="-mx-5 mb-0 md:-mx-8"
+      />
+
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         {(queues ?? []).map((q: Record<string, unknown>) => (
           <div
@@ -157,18 +255,18 @@ export default function QueuesPage() {
           </div>
         ))}
       </div>
-      {slaTrend.isError ? (
+      {slaTrendError ? (
         <ErrorCard message="Could not load SLA trend." onRetry={() => window.location.reload()} />
       ) : (
         <LineChart
           title="SLA Trend"
           subtitle={subtitle}
-          data={slaTrend.data}
-          loading={slaTrend.isLoading}
+          data={slaTrendData}
+          loading={slaTrendLoading}
           showLegend
         />
       )}
-      {slaTrend.showVolumeNote ? (
+      {showVolumeNote ? (
         <p className="text-sm text-slate-500">Showing top 10 queues by call volume</p>
       ) : null}
       {volError ? (
@@ -189,8 +287,9 @@ export default function QueuesPage() {
           title="Abandon Rate Heatmap"
           subtitle={subtitle}
           data={heatmap ?? []}
-
+          loading={heatmapLoading}
           colorScale={["#dcfce7", "#fef3c7", "#fee2e2"]}
+          valueSuffix="% abandon rate"
         />
       )}
     </div>

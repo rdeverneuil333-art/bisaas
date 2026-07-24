@@ -55,22 +55,38 @@ export type MetricCatalogMaps = {
   labelById: Map<string, string>;
   unitById: Map<string, string>;
   idByLabel: Map<string, string>;
+  engineOnlyById: Map<string, boolean>;
+  distributionById: Map<string, boolean>;
 };
 
 export function metricMapsFromCatalog(
-  categories: { metrics: { id: string; label: string; unit?: string }[] }[] | undefined
+  categories:
+    | {
+        metrics: {
+          id: string;
+          label: string;
+          unit?: string;
+          engine_only?: boolean;
+          distribution?: boolean;
+        }[];
+      }[]
+    | undefined
 ): MetricCatalogMaps {
   const labelById = new Map<string, string>();
   const unitById = new Map<string, string>();
   const idByLabel = new Map<string, string>();
+  const engineOnlyById = new Map<string, boolean>();
+  const distributionById = new Map<string, boolean>();
   for (const category of categories ?? []) {
     for (const metric of category.metrics) {
       labelById.set(metric.id, metric.label);
       unitById.set(metric.id, metric.unit ?? "count");
       idByLabel.set(metric.label, metric.id);
+      engineOnlyById.set(metric.id, Boolean(metric.engine_only));
+      distributionById.set(metric.id, Boolean(metric.distribution));
     }
   }
-  return { labelById, unitById, idByLabel };
+  return { labelById, unitById, idByLabel, engineOnlyById, distributionById };
 }
 
 /** @deprecated Use metricMapsFromCatalog().labelById */
@@ -90,7 +106,7 @@ function metricHeaderLabel(metricId: string, maps: MetricCatalogMaps): string {
   return `${label} (${suffix})`;
 }
 
-function resolveMetricId(columnKey: string, maps: MetricCatalogMaps): string | undefined {
+export function resolveMetricId(columnKey: string, maps: MetricCatalogMaps): string | undefined {
   if (maps.labelById.has(columnKey)) return columnKey;
   if (columnKey.endsWith("_previous")) {
     const base = columnKey.slice(0, -"_previous".length);

@@ -9,12 +9,20 @@ import { percentRateColor } from "./chart-data-utils";
 type Props = {
   value: number;
   title: string;
+  centerLabel?: string;
   max?: number;
   size?: number;
   loading?: boolean;
 };
 
-export function PercentRingChart({ value, title, max = 100, size = 148, loading }: Props) {
+export function PercentRingChart({
+  value,
+  title,
+  centerLabel = "Rate",
+  max = 100,
+  size = 168,
+  loading,
+}: Props) {
   const color = percentRateColor(value);
   const summaryId = `percent-ring-${title.replace(/\s/g, "-")}`;
 
@@ -44,16 +52,15 @@ export function PercentRingChart({ value, title, max = 100, size = 148, loading 
       <p id={summaryId} className="sr-only">
         {title} ring chart. Current value {formatPercent(value)} out of {max} percent.
       </p>
-      <div className="flex flex-1 items-center justify-center">
-        <div style={{ width: size, height: size }}>
+      <div className="flex flex-1 items-center justify-center py-2">
+        <div className="aspect-square w-full max-w-[180px]" style={{ maxHeight: size }}>
           <BklitRingChart
             data={[{ label: title, value, maxValue: max, color }]}
-            size={size}
-            strokeWidth={12}
-            baseInnerRadius={size * 0.34}
+            strokeWidth={10}
+            baseInnerRadius={size * 0.42}
           >
             <Ring index={0} color={color} />
-            <RingCenter defaultLabel={title} suffix="%" />
+            <RingCenter defaultLabel={centerLabel} suffix="%" />
           </BklitRingChart>
         </div>
       </div>

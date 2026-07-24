@@ -173,6 +173,8 @@ function ReportViewContent({ reportId }: { reportId: string }) {
               metricMaps={metricMaps}
               reportMetricIds={reportMetricIds}
               reportName={reportView.name}
+              reportId={reportId}
+              reportConfig={reportView.config}
             />
         {(reportView.data?.length ?? 0) === 0 && !isLoading && (
               <p className="py-8 text-center text-sm text-slate-500">No data returned for this report.</p>

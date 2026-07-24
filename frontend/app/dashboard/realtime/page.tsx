@@ -9,10 +9,11 @@ import { SlaAchievementBanner } from "@/components/realtime/SlaAchievementBanner
 import { AgentPresenceTable } from "@/components/realtime/AgentPresenceTable";
 import { LiveCallActivityPanel } from "@/components/realtime/LiveCallActivityPanel";
 import { TeamQueueStackedChart } from "@/components/realtime/TeamQueueStackedChart";
+import { LiveStreamMetricChart } from "@/components/realtime/LiveStreamMetricChart";
 import { HourlyVolumeChart } from "@/components/realtime/HourlyVolumeChart";
 import { HoursBreakdownPanel } from "@/components/realtime/HoursBreakdownPanel";
 import { MetricThresholdPanel } from "@/components/realtime/MetricThresholdPanel";
-import { CheckboxListActions } from "@/components/ui/CheckboxListActions";
+import { LiveOpsVisibilityPanel } from "@/components/realtime/LiveOpsVisibilityPanel";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { X } from "lucide-react";
 import { useRealtimeDashboard } from "@/hooks/useRealtimeDashboard";
@@ -36,6 +37,12 @@ import { mapKpisToLiveMetrics, type SnapshotKpis } from "@/lib/realtimeKpis";
 import type { HoursBreakdown, SlaBands } from "@/stores/realtimeStore";
 import { REALTIME_METRIC_DEFINITIONS } from "@/lib/realtimeMetricDefinitions";
 import {
+  DEFAULT_SECTION_VISIBILITY,
+  LIVE_OPS_SECTIONS,
+  metricKeysForLiveOpsSection,
+  type LiveOpsSectionId,
+} from "@/lib/liveOpsSections";
+import {
   normalizeThresholdConfig,
   thresholdStorageKey,
   tierValueClass,
@@ -43,6 +50,7 @@ import {
 } from "@/lib/realtimeMetricAlerts";
 
 const VISIBILITY_KEY = "ccpulse_live_metric_visibility";
+const SECTION_VISIBILITY_KEY = "ccpulse_live_section_visibility";
 const ORDER_KEY = "ccpulse_live_metric_order";
 
 const METRIC_DEFINITIONS = REALTIME_METRIC_DEFINITIONS;
@@ -67,11 +75,9 @@ const DEFAULT_HOURS_BREAKDOWN: HoursBreakdown = {
   business_hours_end: 17,
 };
 
-function metricsForSection(orderedKeys: string[], groups: string[]) {
-  return orderedKeys.filter((key) => {
-    const group = METRIC_DEFINITIONS.find((m) => m.key === key)?.group;
-    return group != null && groups.includes(group);
-  });
+function orderedMetricsForSection(orderedKeys: string[], sectionId: LiveOpsSectionId) {
+  const sectionKeys = new Set(metricKeysForLiveOpsSection(sectionId));
+  return orderedKeys.filter((key) => sectionKeys.has(key));
 }
 
 function mergeMetricOrder(stored: string[]): string[] {
@@ -105,14 +111,16 @@ export default function LiveOperationsPage() {
   const isAdmin = userRole === "admin";
 
   const [paused, setPaused] = useState(false);
-  const [configOpen, setConfigOpen] = useState(false);
-  const [configTab, setConfigTab] = useState<"visibility" | "alerts">("visibility");
+  const [configPanel, setConfigPanel] = useState<"visibility" | "thresholds" | null>(null);
   const [slaModalOpen, setSlaModalOpen] = useState(false);
   const [savingSla, setSavingSla] = useState(false);
   const [storedVisibility, setStoredVisibility] = useLocalStorage<Record<string, boolean>>(
     VISIBILITY_KEY,
     DEFAULT_VISIBILITY
   );
+  const [storedSectionVisibility, setStoredSectionVisibility] = useLocalStorage<
+    Record<LiveOpsSectionId, boolean>
+  >(SECTION_VISIBILITY_KEY, DEFAULT_SECTION_VISIBILITY);
   const [storedOrder, setStoredOrder] = useLocalStorage<string[]>(ORDER_KEY, DEFAULT_ORDER);
   const [storedThresholds, setStoredThresholds] = useLocalStorage<MetricThresholdConfig>(
     thresholdStorageKey(userId),
@@ -129,6 +137,11 @@ export default function LiveOperationsPage() {
   const visibility = useMemo(
     () => ({ ...DEFAULT_VISIBILITY, ...storedVisibility }),
     [storedVisibility]
+  );
+
+  const sectionVisibility = useMemo(
+    () => ({ ...DEFAULT_SECTION_VISIBILITY, ...storedSectionVisibility }),
+    [storedSectionVisibility]
   );
 
   const metricOrder = useMemo(() => mergeMetricOrder(storedOrder), [storedOrder]);
@@ -182,12 +195,16 @@ export default function LiveOperationsPage() {
     }));
   };
 
-  const visibleMetricCount = useMemo(
-    () => METRIC_DEFINITIONS.filter((metric) => visibility[metric.key] ?? true).length,
-    [visibility]
-  );
+  const toggleSectionVisibility = (sectionId: LiveOpsSectionId) => {
+    setStoredSectionVisibility((prev) => ({
+      ...DEFAULT_SECTION_VISIBILITY,
+      ...prev,
+      [sectionId]: !(prev[sectionId] ?? true),
+    }));
+  };
 
   const selectAllVisibility = () => {
+    setStoredSectionVisibility({ ...DEFAULT_SECTION_VISIBILITY });
     setStoredVisibility((prev) => {
       const next = { ...DEFAULT_VISIBILITY, ...prev };
       for (const metric of METRIC_DEFINITIONS) {
@@ -198,6 +215,12 @@ export default function LiveOperationsPage() {
   };
 
   const unselectAllVisibility = () => {
+    setStoredSectionVisibility(
+      Object.fromEntries(LIVE_OPS_SECTIONS.map((section) => [section.id, false])) as Record<
+        LiveOpsSectionId,
+        boolean
+      >
+    );
     setStoredVisibility((prev) => {
       const next = { ...DEFAULT_VISIBILITY, ...prev };
       for (const metric of METRIC_DEFINITIONS) {
@@ -327,23 +350,22 @@ export default function LiveOperationsPage() {
     target_percent: slaTargetPercent,
   };
 
-  const agentSectionKeys = metricsForSection(orderedVisibleMetrics, ["Agents"]);
-  const inboundSectionKeys = metricsForSection(orderedVisibleMetrics, ["Volume"]);
-  const performanceSectionKeys = metricsForSection(orderedVisibleMetrics, [
-    "Abandonment",
-    "Speed and Efficiency",
-    "Service Level",
-  ]);
+  const agentSectionKeys = orderedMetricsForSection(orderedVisibleMetrics, "agents");
+  const inboundSectionKeys = orderedMetricsForSection(orderedVisibleMetrics, "inbound");
+  const performanceSectionKeys = orderedMetricsForSection(orderedVisibleMetrics, "performance");
+
+  const showAgentsSection = sectionVisibility.agents ?? true;
+  const showInboundSection = sectionVisibility.inbound ?? true;
+  const showPerformanceSection = sectionVisibility.performance ?? true;
+  const showCallActivitySection = sectionVisibility.call_activity ?? true;
 
   return (
     <div className="space-y-5" aria-label="Live operations dashboard">
       <LiveOpsHeader
         connectionStatus={connectionStatus}
         lastUpdated={snapshotAt}
-        onConfigure={() => {
-          setConfigTab("visibility");
-          setConfigOpen(true);
-        }}
+        onConfigureVisibility={() => setConfigPanel("visibility")}
+        onConfigureThresholds={() => setConfigPanel("thresholds")}
       />
 
       <SlaAchievementBanner
@@ -368,22 +390,25 @@ export default function LiveOperationsPage() {
         ) : null}
       </div>
 
-      <LiveOpsSection title="Agents Right Now" subtitle="Live agent pool and presence">
-        <div className="grid gap-4 xl:grid-cols-2">
-          {agentSectionKeys.length > 0 ? (
-            <LiveMetricGrid
-              orderedKeys={agentSectionKeys}
-              onReorder={handleMetricReorder}
-              renderTile={renderMetric}
-            />
-          ) : (
-            <p className="text-sm text-slate-500">No agent metrics visible. Use Configure Thresholds to enable tiles.</p>
-          )}
-          <AgentPresenceTable agents={agentsPresence} />
-        </div>
-      </LiveOpsSection>
+      {showAgentsSection ? (
+        <LiveOpsSection title="Agents Right Now" subtitle="Live agent pool and presence">
+          <div className="grid gap-4 xl:grid-cols-2">
+            {agentSectionKeys.length > 0 ? (
+              <LiveMetricGrid
+                orderedKeys={agentSectionKeys}
+                onReorder={handleMetricReorder}
+                renderTile={renderMetric}
+              />
+            ) : (
+              <p className="text-sm text-slate-500">No agent metrics visible. Use Visibility to enable tiles.</p>
+            )}
+            <AgentPresenceTable agents={agentsPresence} />
+          </div>
+        </LiveOpsSection>
+      ) : null}
 
-      <LiveOpsSection title="Inbound Right Now" subtitle="Current inbound demand and queue breakdown">
+      {showInboundSection ? (
+        <LiveOpsSection title="Inbound Right Now" subtitle="Current inbound demand and queue breakdown">
         {inboundSectionKeys.length > 0 ? (
           <LiveMetricGrid
             orderedKeys={inboundSectionKeys}
@@ -391,6 +416,21 @@ export default function LiveOperationsPage() {
             renderTile={renderMetric}
           />
         ) : null}
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <LiveStreamMetricChart
+            metricKey="queued_now"
+            title="Queue depth"
+            subtitle="Live — last 2 minutes"
+            paused={paused}
+          />
+          <LiveStreamMetricChart
+            metricKey="calls_active"
+            title="Active calls"
+            subtitle="Live — last 2 minutes"
+            stroke="var(--chart-line-secondary)"
+            paused={paused}
+          />
+        </div>
         <div className="mt-4 grid gap-4 lg:grid-cols-3">
           <div className="lg:col-span-2">
             <TeamQueueStackedChart data={teamQueueBreakdown} />
@@ -437,17 +477,21 @@ export default function LiveOperationsPage() {
             )}
           </GlassCard>
         </div>
-      </LiveOpsSection>
+        </LiveOpsSection>
+      ) : null}
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="lg:col-span-2">
-          <HourlyVolumeChart data={hourlyVolume} />
+      {showInboundSection ? (
+        <div className="grid gap-4 lg:grid-cols-3">
+          <div className="lg:col-span-2">
+            <HourlyVolumeChart data={hourlyVolume} />
+          </div>
+          <HoursBreakdownPanel data={hoursBreakdown ?? DEFAULT_HOURS_BREAKDOWN} />
         </div>
-        <HoursBreakdownPanel data={hoursBreakdown ?? DEFAULT_HOURS_BREAKDOWN} />
-      </div>
+      ) : null}
 
       <div className="grid gap-4 xl:grid-cols-2 xl:items-start">
-        <LiveOpsSection title="Performance Today" subtitle="Abandonment, speed, and service level">
+        {showPerformanceSection ? (
+          <LiveOpsSection title="Performance Today" subtitle="Abandonment, speed, and service level">
           {performanceSectionKeys.length > 0 ? (
             <LiveMetricGrid
               orderedKeys={performanceSectionKeys}
@@ -457,90 +501,56 @@ export default function LiveOperationsPage() {
           ) : (
             <p className="text-sm text-slate-500">No performance metrics visible.</p>
           )}
-        </LiveOpsSection>
-        <LiveOpsSection title="Current Call Activity" subtitle="Latest interactions today">
-          <LiveCallActivityPanel
-            feed={liveFeed}
-            totalToday={metricNumber(liveMetrics.calls_today) ?? 0}
-            paused={paused}
-            onPauseChange={setPaused}
-            hideHeader
-          />
-        </LiveOpsSection>
+          </LiveOpsSection>
+        ) : null}
+        {showCallActivitySection ? (
+          <LiveOpsSection title="Current Call Activity" subtitle="Latest interactions today">
+            <LiveCallActivityPanel
+              feed={liveFeed}
+              totalToday={metricNumber(liveMetrics.calls_today) ?? 0}
+              paused={paused}
+              onPauseChange={setPaused}
+              hideHeader
+            />
+          </LiveOpsSection>
+        ) : null}
       </div>
 
-      {configOpen ? (
-        <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={() => setConfigOpen(false)}>
+      {configPanel ? (
+        <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={() => setConfigPanel(null)}>
           <div
-            className="h-full w-full max-w-md overflow-y-auto bg-white p-6 shadow-xl dark:bg-slate-900"
+            className="flex h-full w-full max-w-md flex-col bg-white shadow-xl dark:bg-slate-900"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-labelledby="configure-metrics-title"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
               <h2 id="configure-metrics-title" className="text-lg font-semibold">
-                Configure Live Operations
+                {configPanel === "visibility" ? "Metric Visibility" : "Threshold Colours"}
               </h2>
-              <button type="button" onClick={() => setConfigOpen(false)} aria-label="Close">
+              <button type="button" onClick={() => setConfigPanel(null)} aria-label="Close">
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="mt-4 flex gap-1 rounded-lg border p-1 dark:border-slate-700">
-              <button
-                type="button"
-                onClick={() => setConfigTab("visibility")}
-                className={cn(
-                  "flex-1 rounded-md px-3 py-1.5 text-sm font-medium",
-                  configTab === "visibility"
-                    ? "bg-brand-600 text-white"
-                    : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"
-                )}
-              >
-                Visibility
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfigTab("alerts")}
-                className={cn(
-                  "flex-1 rounded-md px-3 py-1.5 text-sm font-medium",
-                  configTab === "alerts"
-                    ? "bg-brand-600 text-white"
-                    : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"
-                )}
-              >
-                Threshold Colours
-              </button>
-            </div>
-            {configTab === "visibility" ? (
-              <div className="mt-6 space-y-3">
-                <CheckboxListActions
-                  totalCount={METRIC_DEFINITIONS.length}
-                  selectedCount={visibleMetricCount}
+            <div className="min-h-0 flex-1 overflow-y-auto p-6">
+              {configPanel === "visibility" ? (
+                <LiveOpsVisibilityPanel
+                  visibility={visibility}
+                  sectionVisibility={sectionVisibility}
+                  onToggleMetric={toggleVisibility}
+                  onToggleSection={toggleSectionVisibility}
                   onSelectAll={selectAllVisibility}
                   onUnselectAll={unselectAllVisibility}
-                  size="sm"
+                  metricDefinitions={METRIC_DEFINITIONS}
                 />
-                {METRIC_DEFINITIONS.map((metric) => (
-                  <label key={metric.key} className="flex cursor-pointer items-center justify-between gap-3">
-                    <span className="text-sm">{metric.label}</span>
-                    <input
-                      type="checkbox"
-                      checked={visibility[metric.key] ?? true}
-                      onChange={() => toggleVisibility(metric.key)}
-                      className="h-4 w-4 rounded border"
-                    />
-                  </label>
-                ))}
-              </div>
-            ) : (
-              <div className="mt-6">
+              ) : (
                 <MetricThresholdPanel
                   definitions={METRIC_DEFINITIONS}
                   config={thresholdConfig}
                   onChange={setStoredThresholds}
                 />
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
       ) : null}

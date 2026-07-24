@@ -21,7 +21,7 @@ class SimulationStartRequest(BaseModel):
     speed_multiplier: float = 1.0
     abandon_rate_override: Optional[float] = None
     aht_override_seconds: Optional[int] = None
-    active_agents_override: int = Field(default=50, ge=1, le=50)
+    active_agents_override: int = Field(default=50, ge=1)
     inject_sla_breach: bool = False
     inject_spike: bool = False
     inject_agent_dropout: int = 0

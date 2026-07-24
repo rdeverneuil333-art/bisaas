@@ -2,10 +2,12 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
+RUN apk add --no-cache libc6-compat
+
 COPY frontend/package.json frontend/package-lock.json /app/
 
-# Install deps
-RUN npm ci --omit=optional --legacy-peer-deps
+# Install deps (sharp is required for next/image in standalone production)
+RUN npm ci --legacy-peer-deps
 
 COPY frontend /app
 
@@ -16,6 +18,8 @@ FROM node:20-alpine AS runner
 
 WORKDIR /app
 ENV NODE_ENV=production
+
+RUN apk add --no-cache libc6-compat
 
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/.next/standalone ./

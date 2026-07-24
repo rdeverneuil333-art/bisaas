@@ -86,8 +86,17 @@ const EVENT_BUTTONS: EventButton[] = [
 
 function extractApiErrorMessage(error: unknown): string {
   if (error instanceof AxiosError) {
-    const data = error.response?.data as { detail?: string; message?: string } | undefined;
+    const data = error.response?.data as
+      | { detail?: string | Array<{ msg?: string; loc?: (string | number)[] }>; message?: string }
+      | undefined;
     if (typeof data?.detail === "string") return data.detail;
+    if (Array.isArray(data?.detail) && data.detail.length > 0) {
+      const first = data.detail[0];
+      if (typeof first?.msg === "string") {
+        const field = first.loc?.filter((part) => typeof part === "string").pop();
+        return field ? `${field}: ${first.msg}` : first.msg;
+      }
+    }
     if (typeof data?.message === "string") return data.message;
     return error.message;
   }
@@ -108,13 +117,15 @@ function buildStartPayload(
   useRealisticAht: boolean,
   ahtSeconds: number,
   activeAgents: number,
-  outboundPercent: number
+  outboundPercent: number,
+  maxAgents: number
 ) {
+  const cappedAgents = Math.min(Math.max(1, activeAgents), maxAgents);
   return {
     speed_multiplier: speedMultiplier,
     abandon_rate_override: useRealisticAbandon ? null : abandonPercent / 100,
     aht_override_seconds: useRealisticAht ? null : ahtSeconds,
-    active_agents_override: activeAgents,
+    active_agents_override: cappedAgents,
     inject_sla_breach: false,
     inject_spike: false,
     inject_agent_dropout: 0,
@@ -200,7 +211,8 @@ export default function SimulationAdminPage() {
         useRealisticAht,
         ahtSeconds,
         activeAgents,
-        outboundPercent
+        outboundPercent,
+        maxAgents
       );
       await apiClient.post("/simulation/start", payload);
       toast.success("Simulation started");
@@ -218,6 +230,7 @@ export default function SimulationAdminPage() {
     ahtSeconds,
     activeAgents,
     outboundPercent,
+    maxAgents,
     qc,
   ]);
 
@@ -231,7 +244,8 @@ export default function SimulationAdminPage() {
         useRealisticAht,
         ahtSeconds,
         activeAgents,
-        outboundPercent
+        outboundPercent,
+        maxAgents
       );
       const { data } = await apiClient.post<{ deleted_interactions?: number }>(
         "/simulation/restart",
@@ -258,6 +272,7 @@ export default function SimulationAdminPage() {
     ahtSeconds,
     activeAgents,
     outboundPercent,
+    maxAgents,
     qc,
   ]);
 

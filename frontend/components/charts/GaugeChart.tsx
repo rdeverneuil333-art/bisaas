@@ -21,7 +21,7 @@ export function GaugeChart({
   max,
   thresholds,
   label,
-  size = 160,
+  size = 180,
 }: Props) {
   const pct = Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
   const fill = gaugeFillColor(value, thresholds);
@@ -29,7 +29,7 @@ export function GaugeChart({
 
   return (
     <div
-      className="flex flex-col items-center justify-center py-2"
+      className="flex w-full flex-col items-center justify-center py-2"
       aria-label={`${label}: ${value} out of ${max}`}
       aria-describedby={summaryId}
       role="img"
@@ -38,15 +38,23 @@ export function GaugeChart({
       <p id={summaryId} className="sr-only">
         Gauge chart for {label}. Current value {value.toFixed(2)} on a scale from {min} to {max}.
       </p>
-      <Gauge
-        value={pct}
-        centerValue={value}
-        defaultLabel={label}
-        activeFill={fill}
-        width={size}
-        height={Math.round(size * 0.72)}
-        minWidth={size}
-      />
+      <div className="w-full max-w-[220px]">
+        <Gauge
+          value={pct}
+          centerValue={value}
+          defaultLabel=""
+          activeFill={fill}
+          inactiveFill="var(--chart-grid)"
+          width={size}
+          height={Math.round(size * 0.66)}
+          minWidth={size}
+          notchLengthPercent={62}
+          totalNotches={32}
+        />
+      </div>
+      <p className="mt-2 max-w-[220px] truncate text-center text-xs font-medium text-slate-500 dark:text-slate-400">
+        {label}
+      </p>
     </div>
   );
 }

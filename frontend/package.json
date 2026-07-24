@@ -37,6 +37,7 @@
     "react-hot-toast": "2.4.1",
     "react-use-measure": "^2.1.7",
     "recharts": "2.12.7",
+    "sharp": "^0.33.5",
     "tailwind-merge": "2.5.2",
     "tailwindcss-animate": "1.0.7",
     "zustand": "4.5.5"

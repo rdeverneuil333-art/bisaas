@@ -11,6 +11,8 @@ type Props = {
   height: number;
   hideHeader?: boolean;
   loading?: boolean;
+  /** Rendered above the chart area without reducing plot height (e.g. series legend). */
+  headerExtra?: ReactNode;
   children: ReactNode;
 };
 
@@ -21,6 +23,7 @@ export function ChartFrame({
   height,
   hideHeader,
   loading,
+  headerExtra,
   children,
 }: Props) {
   const summaryId = `chart-summary-${title.replace(/\s/g, "-")}`;
@@ -45,6 +48,7 @@ export function ChartFrame({
           {subtitle ? <p className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</p> : null}
         </>
       )}
+      {headerExtra}
       <p id={summaryId} className="sr-only">
         {summary}
       </p>

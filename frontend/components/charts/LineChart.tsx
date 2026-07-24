@@ -7,10 +7,12 @@ import { XAxis } from "./x-axis";
 import { YAxis } from "./y-axis";
 import { ChartTooltip } from "./tooltip";
 import { ChartFrame } from "./ChartFrame";
+import { ChartSeriesLegend } from "./ChartSeriesLegend";
 import {
   BRAND_CHART_COLORS,
   COMPACT_CHART_MARGIN,
   pivotLineSeries,
+  type ChartMargin,
   type LinePoint,
 } from "./chart-data-utils";
 
@@ -23,6 +25,7 @@ type Props = {
   xLabel?: string;
   yLabel?: string;
   height?: number;
+  margin?: ChartMargin;
   colors?: string[];
   showLegend?: boolean;
   loading?: boolean;
@@ -34,7 +37,9 @@ export function LineChart({
   title,
   subtitle,
   height = 280,
+  margin = COMPACT_CHART_MARGIN,
   colors = BRAND_CHART_COLORS,
+  showLegend = false,
   loading,
   hideHeader,
 }: Props) {
@@ -51,10 +56,15 @@ export function LineChart({
       height={height}
       hideHeader={hideHeader}
       loading={loading}
+      headerExtra={
+        showLegend && seriesKeys.length > 1 ? (
+          <ChartSeriesLegend seriesKeys={seriesKeys} colors={colors} className="pt-1" />
+        ) : undefined
+      }
     >
       <BklitLineChart
         data={rows}
-        margin={COMPACT_CHART_MARGIN}
+        margin={margin}
         status={loading ? "loading" : "ready"}
         aspectRatio=""
         className="h-full min-h-0 w-full"
