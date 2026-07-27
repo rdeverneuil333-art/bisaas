@@ -9,6 +9,9 @@ import { Plus, RefreshCw, Building2, Tag, History, Loader2 } from "lucide-react"
 import { apiClient } from "@/services/apiClient";
 import { useAuthStore } from "@/stores/authStore";
 import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Modal } from "@/components/ui/Modal";
 
 function extractApiErrorMessage(error: unknown): string {
   if (error instanceof AxiosError) {
@@ -89,6 +92,8 @@ export default function ConnectorsAdminPage() {
   const [backfillTo, setBackfillTo] = useState("");
   const [backfilling, setBackfilling] = useState(false);
   const [testingConnectorId, setTestingConnectorId] = useState<string | null>(null);
+  const [connectorToDeactivate, setConnectorToDeactivate] = useState<string | null>(null);
+  const [deactivating, setDeactivating] = useState(false);
 
   useEffect(() => {
     if (role && role !== "admin") router.replace("/dashboard");
@@ -150,9 +155,14 @@ export default function ConnectorsAdminPage() {
   };
 
   const deactivate = async (connectorId: string) => {
-    if (!confirm("Deactivate this connector?")) return;
-    await apiClient.delete(`/connectors/${connectorId}`);
-    void qc.invalidateQueries({ queryKey: ["connectors-admin"] });
+    setDeactivating(true);
+    try {
+      await apiClient.delete(`/connectors/${connectorId}`);
+      void qc.invalidateQueries({ queryKey: ["connectors-admin"] });
+    } finally {
+      setDeactivating(false);
+      setConnectorToDeactivate(null);
+    }
   };
 
   const testConnector = async (connectorId: string) => {
@@ -291,7 +301,7 @@ export default function ConnectorsAdminPage() {
                 <button
                   type="button"
                   className="text-sm text-critical"
-                  onClick={() => void deactivate(String(c.connector_id))}
+                  onClick={() => setConnectorToDeactivate(String(c.connector_id))}
                 >
                   Deactivate
                 </button>
@@ -327,112 +337,108 @@ export default function ConnectorsAdminPage() {
         </div>
       )}
 
-      {backfillOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 dark:bg-slate-900" role="dialog">
-            <h2 className="text-lg font-semibold">Backfill Historical Data</h2>
-            <p className="mt-2 text-sm text-slate-500">
-              Import historical interactions for the selected date range.
-            </p>
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="text-sm font-medium">From date</label>
-                <input
-                  type="date"
-                  value={backfillFrom}
-                  onChange={(e) => setBackfillFrom(e.target.value)}
-                  className="mt-1 w-full rounded border px-3 py-2 dark:bg-slate-800"
-                  aria-label="Backfill from date"
-                />
-              </div>
-              <div>
-                <label className="text-sm font-medium">To date</label>
-                <input
-                  type="date"
-                  value={backfillTo}
-                  onChange={(e) => setBackfillTo(e.target.value)}
-                  className="mt-1 w-full rounded border px-3 py-2 dark:bg-slate-800"
-                  aria-label="Backfill to date"
-                />
-              </div>
-            </div>
-            <div className="mt-6 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setBackfillOpen(false)}
-                className="rounded border px-4 py-2 text-sm"
-                disabled={backfilling}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void runBackfill()}
-                className="rounded bg-brand-600 px-4 py-2 text-sm text-white disabled:opacity-50"
-                disabled={backfilling}
-              >
-                {backfilling ? "Starting…" : "Start Backfill"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={connectorToDeactivate !== null}
+        title="Deactivate connector"
+        description="Deactivate this connector? Sync and reporting for this source will stop."
+        confirmLabel="Deactivate"
+        loading={deactivating}
+        onConfirm={() => connectorToDeactivate && void deactivate(connectorToDeactivate)}
+        onCancel={() => setConnectorToDeactivate(null)}
+      />
 
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 dark:bg-slate-900" role="dialog">
-            <h2 className="text-lg font-semibold">{editing ? "Edit Connector" : "Add Connector"}</h2>
-            <ol className="mt-4 space-y-4 text-sm">
-              <li>
-                <label className="font-medium">Platform</label>
-                <select
-                  value={platform}
-                  onChange={(e) => setPlatform(e.target.value)}
-                  className="mt-1 w-full rounded border px-3 py-2 dark:bg-slate-800"
-                  aria-label="Select platform"
-                >
-                  <option value="aircall">Aircall</option>
-                  <option value="amazon_connect">Amazon Connect</option>
-                </select>
-              </li>
-              <li>
-                <label className="font-medium">Display name</label>
-                <input
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="mt-1 w-full rounded border px-3 py-2 dark:bg-slate-800"
-                  aria-label="Display name"
-                />
-              </li>
-              {!editing && (
-                <li>
-                  <label className="font-medium">Credentials</label>
-                  <input
-                    type="password"
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    placeholder="API key"
-                    className="mt-1 w-full rounded border px-3 py-2 dark:bg-slate-800"
-                    aria-label="API key"
-                  />
-                </li>
-              )}
-            </ol>
-            <div className="mt-6 flex justify-end gap-2">
-              <button type="button" onClick={() => setModalOpen(false)} className="rounded border px-4 py-2 text-sm">
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void testAndSave()}
-                className="rounded bg-brand-600 px-4 py-2 text-sm text-white"
-              >
-                Test & Save
-              </button>
-            </div>
-          </div>
+      <Modal
+        open={backfillOpen}
+        onClose={() => setBackfillOpen(false)}
+        title="Backfill Historical Data"
+        description="Import historical interactions for the selected date range."
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setBackfillOpen(false)} disabled={backfilling}>
+              Cancel
+            </Button>
+            <Button onClick={() => void runBackfill()} disabled={backfilling}>
+              {backfilling ? "Starting…" : "Start Backfill"}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <label className="block text-sm">
+            <span className="font-medium text-slate-700 dark:text-slate-300">From date</span>
+            <input
+              type="date"
+              value={backfillFrom}
+              onChange={(e) => setBackfillFrom(e.target.value)}
+              className="input-field mt-1.5"
+              aria-label="Backfill from date"
+            />
+          </label>
+          <label className="block text-sm">
+            <span className="font-medium text-slate-700 dark:text-slate-300">To date</span>
+            <input
+              type="date"
+              value={backfillTo}
+              onChange={(e) => setBackfillTo(e.target.value)}
+              className="input-field mt-1.5"
+              aria-label="Backfill to date"
+            />
+          </label>
         </div>
-      )}
+      </Modal>
+
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? "Edit Connector" : "Add Connector"}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={() => void testAndSave()}>Test & Save</Button>
+          </>
+        }
+      >
+        <ol className="space-y-4 text-sm">
+          <li>
+            <label className="font-medium text-slate-700 dark:text-slate-300">Platform</label>
+            <select
+              value={platform}
+              onChange={(e) => setPlatform(e.target.value)}
+              className="input-field mt-1.5"
+              aria-label="Select platform"
+            >
+              <option value="aircall">Aircall</option>
+              <option value="amazon_connect">Amazon Connect</option>
+            </select>
+          </li>
+          <li>
+            <label className="font-medium text-slate-700 dark:text-slate-300">Display name</label>
+            <input
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              className="input-field mt-1.5"
+              aria-label="Display name"
+            />
+          </li>
+          {!editing && (
+            <li>
+              <label className="font-medium text-slate-700 dark:text-slate-300">Credentials</label>
+              <input
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder="API key"
+                className="input-field mt-1.5"
+                aria-label="API key"
+              />
+            </li>
+          )}
+        </ol>
+      </Modal>
     </div>
   );
 }

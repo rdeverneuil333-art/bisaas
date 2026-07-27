@@ -11,6 +11,8 @@ import { DataTable } from "@/components/tables/DataTable";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Modal } from "@/components/ui/Modal";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 
 type DispositionRow = {
@@ -41,6 +43,8 @@ export default function DispositionsAdminPage() {
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
   const [displayOrder, setDisplayOrder] = useState(0);
+  const [dispositionToDeactivate, setDispositionToDeactivate] = useState<DispositionRow | null>(null);
+  const [deactivating, setDeactivating] = useState(false);
 
   useEffect(() => {
     if (role && role !== "admin") router.replace("/dashboard");
@@ -103,13 +107,16 @@ export default function DispositionsAdminPage() {
   };
 
   const deactivate = async (row: DispositionRow) => {
-    if (!confirm(`Deactivate "${row.name}"?`)) return;
+    setDeactivating(true);
     try {
       await apiClient.delete(`/admin/dispositions/${row.disposition_id}`);
       toast.success("Disposition deactivated.");
       void qc.invalidateQueries({ queryKey: ["admin-dispositions"] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not deactivate disposition.");
+    } finally {
+      setDeactivating(false);
+      setDispositionToDeactivate(null);
     }
   };
 
@@ -261,7 +268,7 @@ export default function DispositionsAdminPage() {
                 <button
                   type="button"
                   className="text-sm font-medium text-critical"
-                  onClick={() => void deactivate(r as DispositionRow)}
+                  onClick={() => setDispositionToDeactivate(r as DispositionRow)}
                 >
                   Deactivate
                 </button>
@@ -274,51 +281,67 @@ export default function DispositionsAdminPage() {
         pagination={false}
       />
 
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <Card className="w-full max-w-md shadow-float" role="dialog">
-            <h2 className="section-title">{editing ? "Edit Disposition" : "Add Disposition"}</h2>
-              <div className="mt-4 space-y-4 text-sm">
-                <div>
-                  <label className="font-medium text-slate-700 dark:text-slate-300">Name</label>
-                  <input
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="input-field mt-1.5"
-                    aria-label="Disposition name"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="font-medium text-slate-700 dark:text-slate-300">Category</label>
-                  <input
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="input-field mt-1.5"
-                    placeholder="e.g. service, conversion, callback"
-                    aria-label="Category"
-                  />
-                </div>
-                <div>
-                  <label className="font-medium text-slate-700 dark:text-slate-300">Display Order</label>
-                  <input
-                    type="number"
-                    value={displayOrder}
-                    onChange={(e) => setDisplayOrder(Number(e.target.value) || 0)}
-                    className="input-field mt-1.5"
-                    aria-label="Display order"
-                  />
-                </div>
-              </div>
-              <div className="mt-6 flex justify-end gap-2">
-                <Button variant="secondary" onClick={() => setModalOpen(false)}>
-                  Cancel
-                </Button>
-                <Button onClick={() => void save()}>Save</Button>
-              </div>
-          </Card>
+      <ConfirmDialog
+        open={dispositionToDeactivate !== null}
+        title="Deactivate disposition"
+        description={
+          dispositionToDeactivate
+            ? `Deactivate "${dispositionToDeactivate.name}"? It will no longer appear in reports.`
+            : "This disposition will no longer appear in reports."
+        }
+        confirmLabel="Deactivate"
+        loading={deactivating}
+        onConfirm={() => dispositionToDeactivate && void deactivate(dispositionToDeactivate)}
+        onCancel={() => setDispositionToDeactivate(null)}
+      />
+
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? "Edit Disposition" : "Add Disposition"}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={() => void save()}>Save</Button>
+          </>
+        }
+      >
+        <div className="space-y-4 text-sm">
+          <div>
+            <label className="font-medium text-slate-700 dark:text-slate-300">Name</label>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="input-field mt-1.5"
+              aria-label="Disposition name"
+              required
+            />
+          </div>
+          <div>
+            <label className="font-medium text-slate-700 dark:text-slate-300">Category</label>
+            <input
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="input-field mt-1.5"
+              placeholder="e.g. service, conversion, callback"
+              aria-label="Category"
+            />
+          </div>
+          <div>
+            <label className="font-medium text-slate-700 dark:text-slate-300">Display Order</label>
+            <input
+              type="number"
+              value={displayOrder}
+              onChange={(e) => setDisplayOrder(Number(e.target.value) || 0)}
+              className="input-field mt-1.5"
+              aria-label="Display order"
+            />
+          </div>
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

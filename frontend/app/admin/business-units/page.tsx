@@ -7,6 +7,9 @@ import { apiClient } from "@/services/apiClient";
 import { useAuthStore } from "@/stores/authStore";
 import { useRouter } from "next/navigation";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Modal } from "@/components/ui/Modal";
 
 type BuNode = {
   bu_id: string;
@@ -35,6 +38,8 @@ export default function BusinessUnitsAdminPage() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [parentBuId, setParentBuId] = useState("");
+  const [buToDeactivate, setBuToDeactivate] = useState<string | null>(null);
+  const [deactivating, setDeactivating] = useState(false);
 
   useEffect(() => {
     if (role && role !== "admin") router.replace("/dashboard");
@@ -85,9 +90,14 @@ export default function BusinessUnitsAdminPage() {
   };
 
   const deactivate = async (buId: string) => {
-    if (!confirm("Deactivate this business unit?")) return;
-    await apiClient.delete(`/admin/business-units/${buId}`);
-    void qc.invalidateQueries({ queryKey: ["admin-business-units"] });
+    setDeactivating(true);
+    try {
+      await apiClient.delete(`/admin/business-units/${buId}`);
+      void qc.invalidateQueries({ queryKey: ["admin-business-units"] });
+    } finally {
+      setDeactivating(false);
+      setBuToDeactivate(null);
+    }
   };
 
   if (isError) {
@@ -146,7 +156,7 @@ export default function BusinessUnitsAdminPage() {
                 {node.is_active && (
                   <button
                     type="button"
-                    onClick={() => void deactivate(node.bu_id)}
+                    onClick={() => setBuToDeactivate(node.bu_id)}
                     className="rounded p-1 text-critical hover:bg-slate-100"
                     aria-label={`Deactivate ${node.name}`}
                   >
@@ -159,54 +169,60 @@ export default function BusinessUnitsAdminPage() {
         </ul>
       )}
 
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 dark:bg-slate-900" role="dialog">
-            <h2 className="text-lg font-semibold">{editBu ? "Edit BU" : "Add Business Unit"}</h2>
-            <label className="mt-4 block text-sm">
-              Name
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="mt-1 w-full rounded border px-3 py-2 dark:bg-slate-800"
-              />
-            </label>
-            <label className="mt-3 block text-sm">
-              Description
-              <input
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="mt-1 w-full rounded border px-3 py-2 dark:bg-slate-800"
-              />
-            </label>
-            <label className="mt-3 block text-sm">
-              Parent BU
-              <select
-                value={parentBuId}
-                onChange={(e) => setParentBuId(e.target.value)}
-                className="mt-1 w-full rounded border px-3 py-2 dark:bg-slate-800"
-              >
-                <option value="">None (top level)</option>
-                {flat
-                  .filter(({ node }) => node.bu_id !== editBu?.bu_id)
-                  .map(({ node }) => (
-                    <option key={node.bu_id} value={node.bu_id}>
-                      {node.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <div className="mt-6 flex justify-end gap-2">
-              <button type="button" onClick={() => setModalOpen(false)} className="rounded border px-4 py-2 text-sm">
-                Cancel
-              </button>
-              <button type="button" onClick={() => void save()} className="rounded bg-brand-600 px-4 py-2 text-sm text-white">
-                Save
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={buToDeactivate !== null}
+        title="Deactivate business unit"
+        description="Deactivate this business unit? Users and reports scoped to it may lose access."
+        confirmLabel="Deactivate"
+        loading={deactivating}
+        onConfirm={() => buToDeactivate && void deactivate(buToDeactivate)}
+        onCancel={() => setBuToDeactivate(null)}
+      />
+
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editBu ? "Edit BU" : "Add Business Unit"}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={() => void save()}>Save</Button>
+          </>
+        }
+      >
+        <label className="block text-sm">
+          Name
+          <input value={name} onChange={(e) => setName(e.target.value)} className="input-field mt-1.5" />
+        </label>
+        <label className="mt-3 block text-sm">
+          Description
+          <input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="input-field mt-1.5"
+          />
+        </label>
+        <label className="mt-3 block text-sm">
+          Parent BU
+          <select
+            value={parentBuId}
+            onChange={(e) => setParentBuId(e.target.value)}
+            className="input-field mt-1.5"
+          >
+            <option value="">None (top level)</option>
+            {flat
+              .filter(({ node }) => node.bu_id !== editBu?.bu_id)
+              .map(({ node }) => (
+                <option key={node.bu_id} value={node.bu_id}>
+                  {node.name}
+                </option>
+              ))}
+          </select>
+        </label>
+      </Modal>
     </div>
   );
 }

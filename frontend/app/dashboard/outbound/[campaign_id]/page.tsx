@@ -11,6 +11,8 @@ import { DataTable } from "@/components/tables/DataTable";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 import { useUiStore } from "@/stores/uiStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useTenantStore } from "@/stores/tenantStore";
@@ -439,42 +441,32 @@ export default function CampaignDetailPage() {
         </section>
       )}
 
-      {importOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-lg rounded-xl bg-white p-6 dark:bg-slate-900" role="dialog">
-            <h2 className="text-lg font-semibold">Import Contacts</h2>
-            <p className="mt-2 text-sm text-slate-500">
-              Paste CSV rows with format: phone_number, first_name, last_name
-            </p>
-            <textarea
-              value={importCsv}
-              onChange={(e) => setImportCsv(e.target.value)}
-              rows={10}
-              placeholder={"+27123456789,John,Smith\n+27987654321,Jane,Doe"}
-              className="mt-4 w-full rounded border px-3 py-2 font-mono text-sm dark:bg-slate-800"
-              aria-label="CSV contacts"
-            />
-            <div className="mt-6 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setImportOpen(false)}
-                className="rounded border px-4 py-2 text-sm"
-                disabled={importing}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleImport()}
-                className="rounded bg-brand-600 px-4 py-2 text-sm text-white disabled:opacity-50"
-                disabled={importing}
-              >
-                {importing ? "Importing…" : "Import"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <Modal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title="Import Contacts"
+        description="Paste CSV rows with format: phone_number, first_name, last_name"
+        size="lg"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setImportOpen(false)} disabled={importing}>
+              Cancel
+            </Button>
+            <Button onClick={() => void handleImport()} disabled={importing}>
+              {importing ? "Importing…" : "Import"}
+            </Button>
+          </>
+        }
+      >
+        <textarea
+          value={importCsv}
+          onChange={(e) => setImportCsv(e.target.value)}
+          rows={10}
+          placeholder={"+27123456789,John,Smith\n+27987654321,Jane,Doe"}
+          className="input-field font-mono"
+          aria-label="CSV contacts"
+        />
+      </Modal>
     </div>
   );
 }

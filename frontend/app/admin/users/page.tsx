@@ -7,6 +7,9 @@ import { useAuthStore } from "@/stores/authStore";
 import { useRouter } from "next/navigation";
 import { DataTable } from "@/components/tables/DataTable";
 import { ErrorCard } from "@/components/ui/ErrorCard";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Modal } from "@/components/ui/Modal";
 import { CheckboxListActions } from "@/components/ui/CheckboxListActions";
 
 type BuNode = {
@@ -41,6 +44,8 @@ export default function UsersAdminPage() {
     role: string;
     agent_id: string;
   } | null>(null);
+  const [userToDeactivate, setUserToDeactivate] = useState<{ user_id: string; email: string } | null>(null);
+  const [deactivating, setDeactivating] = useState(false);
 
   useEffect(() => {
     if (role && role !== "admin") router.replace("/dashboard");
@@ -106,6 +111,18 @@ export default function UsersAdminPage() {
     });
     setEditUser(null);
     void qc.invalidateQueries({ queryKey: ["admin-users"] });
+  };
+
+  const deactivateUser = async () => {
+    if (!userToDeactivate) return;
+    setDeactivating(true);
+    try {
+      await apiClient.delete(`/admin/users/${userToDeactivate.user_id}`);
+      void qc.invalidateQueries({ queryKey: ["admin-users"] });
+    } finally {
+      setDeactivating(false);
+      setUserToDeactivate(null);
+    }
   };
 
   if (isError) {
@@ -212,10 +229,7 @@ export default function UsersAdminPage() {
                   className="text-xs text-critical hover:underline"
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!confirm(`Deactivate ${String(r.email)}?`)) return;
-                    void apiClient.delete(`/admin/users/${r.user_id}`).then(() => {
-                      void qc.invalidateQueries({ queryKey: ["admin-users"] });
-                    });
+                    setUserToDeactivate({ user_id: String(r.user_id), email: String(r.email) });
                   }}
                 >
                   Deactivate
@@ -229,130 +243,141 @@ export default function UsersAdminPage() {
         loading={isLoading}
         pagination
       />
-      {inviteOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="w-full max-w-sm rounded-xl bg-white p-6 dark:bg-slate-900" role="dialog">
-            <h2 className="font-semibold">Invite User</h2>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email"
-              className="mt-3 w-full rounded border px-3 py-2 dark:bg-slate-800"
-              aria-label="Invite email"
-            />
-            <select
-              value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value)}
-              className="mt-2 w-full rounded border px-3 py-2 dark:bg-slate-800"
-              aria-label="Role"
-            >
-              <option value="admin">Admin</option>
-              <option value="supervisor">Supervisor</option>
-              <option value="analyst">Analyst</option>
-              <option value="viewer">Viewer</option>
-            </select>
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" onClick={() => setInviteOpen(false)} className="rounded border px-4 py-2 text-sm">
-                Cancel
-              </button>
-              <button type="button" onClick={() => void invite()} className="rounded bg-brand-600 px-4 py-2 text-sm text-white">
-                Send Invite
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {editUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 dark:bg-slate-900" role="dialog">
-            <h2 className="font-semibold">Edit User — {editUser.email}</h2>
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="text-sm font-medium">Role</label>
-                <select
-                  value={editUser.role}
-                  onChange={(e) => setEditUser({ ...editUser, role: e.target.value })}
-                  className="mt-1 w-full rounded border px-3 py-2 text-sm dark:bg-slate-800"
-                  aria-label="User role"
-                >
-                  <option value="admin">Admin</option>
-                  <option value="supervisor">Supervisor</option>
-                  <option value="analyst">Analyst</option>
-                  <option value="agent">Agent</option>
-                  <option value="viewer">Viewer</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-sm font-medium">Agent ID</label>
-                <input
-                  value={editUser.agent_id}
-                  onChange={(e) => setEditUser({ ...editUser, agent_id: e.target.value })}
-                  placeholder="Connector agent external ID"
-                  className="mt-1 w-full rounded border px-3 py-2 text-sm dark:bg-slate-800"
-                  aria-label="Agent ID"
-                />
-              </div>
-            </div>
-            <div className="mt-6 flex justify-end gap-2">
-              <button type="button" onClick={() => setEditUser(null)} className="rounded border px-4 py-2 text-sm">
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void saveEditUser()}
-                className="rounded bg-brand-600 px-4 py-2 text-sm text-white"
+      <ConfirmDialog
+        open={userToDeactivate !== null}
+        title="Deactivate user"
+        description={
+          userToDeactivate
+            ? `Deactivate ${userToDeactivate.email}? They will lose access immediately.`
+            : "This user will lose access immediately."
+        }
+        confirmLabel="Deactivate"
+        loading={deactivating}
+        onConfirm={() => void deactivateUser()}
+        onCancel={() => setUserToDeactivate(null)}
+      />
+
+      <Modal
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        title="Invite User"
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setInviteOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={() => void invite()}>Send Invite</Button>
+          </>
+        }
+      >
+        <input
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="Email"
+          className="input-field"
+          aria-label="Invite email"
+        />
+        <select
+          value={inviteRole}
+          onChange={(e) => setInviteRole(e.target.value)}
+          className="input-field mt-3"
+          aria-label="Role"
+        >
+          <option value="admin">Admin</option>
+          <option value="supervisor">Supervisor</option>
+          <option value="analyst">Analyst</option>
+          <option value="viewer">Viewer</option>
+        </select>
+      </Modal>
+
+      <Modal
+        open={editUser !== null}
+        onClose={() => setEditUser(null)}
+        title={editUser ? `Edit User — ${editUser.email}` : "Edit User"}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setEditUser(null)}>
+              Cancel
+            </Button>
+            <Button onClick={() => void saveEditUser()}>Save</Button>
+          </>
+        }
+      >
+        {editUser ? (
+          <div className="space-y-3">
+            <div>
+              <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Role</label>
+              <select
+                value={editUser.role}
+                onChange={(e) => setEditUser({ ...editUser, role: e.target.value })}
+                className="input-field mt-1.5"
+                aria-label="User role"
               >
-                Save
-              </button>
+                <option value="admin">Admin</option>
+                <option value="supervisor">Supervisor</option>
+                <option value="analyst">Analyst</option>
+                <option value="agent">Agent</option>
+                <option value="viewer">Viewer</option>
+              </select>
             </div>
-          </div>
-        </div>
-      )}
-      {buModalUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 dark:bg-slate-900" role="dialog">
-            <h2 className="font-semibold">Business Units — {buModalUser.email}</h2>
-            <p className="mt-1 text-xs text-slate-500">Leave all unchecked for unrestricted access.</p>
-            <div className="mt-3 flex justify-end">
-              <CheckboxListActions
-                totalCount={allBUs.length}
-                selectedCount={selectedBuIds.length}
-                onSelectAll={() => setSelectedBuIds(allBUs.map((bu) => bu.bu_id))}
-                onUnselectAll={() => setSelectedBuIds([])}
+            <div>
+              <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Agent ID</label>
+              <input
+                value={editUser.agent_id}
+                onChange={(e) => setEditUser({ ...editUser, agent_id: e.target.value })}
+                placeholder="Connector agent external ID"
+                className="input-field mt-1.5"
+                aria-label="Agent ID"
               />
             </div>
-            <div className="mt-2 max-h-64 space-y-2 overflow-y-auto">
-              {allBUs.map((bu) => (
-                <label key={bu.bu_id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={selectedBuIds.includes(bu.bu_id)}
-                    onChange={(e) => {
-                      setSelectedBuIds((prev) =>
-                        e.target.checked ? [...prev, bu.bu_id] : prev.filter((id) => id !== bu.bu_id)
-                      );
-                    }}
-                  />
-                  {bu.name}
-                </label>
-              ))}
-            </div>
-            <div className="mt-6 flex justify-end gap-2">
-              <button type="button" onClick={() => setBuModalUser(null)} className="rounded border px-4 py-2 text-sm">
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void saveBuAssignment()}
-                className="rounded bg-brand-600 px-4 py-2 text-sm text-white"
-              >
-                Save
-              </button>
-            </div>
           </div>
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={buModalUser !== null}
+        onClose={() => setBuModalUser(null)}
+        title={buModalUser ? `Business Units — ${buModalUser.email}` : "Business Units"}
+        description="Leave all unchecked for unrestricted access."
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setBuModalUser(null)}>
+              Cancel
+            </Button>
+            <Button onClick={() => void saveBuAssignment()}>Save</Button>
+          </>
+        }
+      >
+        <div className="flex justify-end">
+          <CheckboxListActions
+            totalCount={allBUs.length}
+            selectedCount={selectedBuIds.length}
+            onSelectAll={() => setSelectedBuIds(allBUs.map((bu) => bu.bu_id))}
+            onUnselectAll={() => setSelectedBuIds([])}
+          />
         </div>
-      )}
+        <div className="mt-2 max-h-64 space-y-2 overflow-y-auto">
+          {allBUs.map((bu) => (
+            <label key={bu.bu_id} className="choice-field">
+              <input
+                type="checkbox"
+                className="checkbox-field"
+                checked={selectedBuIds.includes(bu.bu_id)}
+                onChange={(e) => {
+                  setSelectedBuIds((prev) =>
+                    e.target.checked ? [...prev, bu.bu_id] : prev.filter((id) => id !== bu.bu_id)
+                  );
+                }}
+              />
+              {bu.name}
+            </label>
+          ))}
+        </div>
+      </Modal>
     </div>
   );
 }

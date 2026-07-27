@@ -15,7 +15,7 @@ import { HoursBreakdownPanel } from "@/components/realtime/HoursBreakdownPanel";
 import { MetricThresholdPanel } from "@/components/realtime/MetricThresholdPanel";
 import { LiveOpsVisibilityPanel } from "@/components/realtime/LiveOpsVisibilityPanel";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { X } from "lucide-react";
+import { Modal } from "@/components/ui/Modal";
 import { useRealtimeDashboard } from "@/hooks/useRealtimeDashboard";
 import { useRealtimeMetricAlerts } from "@/hooks/useRealtimeMetricAlerts";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
@@ -516,70 +516,44 @@ export default function LiveOperationsPage() {
         ) : null}
       </div>
 
-      {configPanel ? (
-        <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={() => setConfigPanel(null)}>
-          <div
-            className="flex h-full w-full max-w-md flex-col bg-white shadow-xl dark:bg-slate-900"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-labelledby="configure-metrics-title"
-          >
-            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-              <h2 id="configure-metrics-title" className="text-lg font-semibold">
-                {configPanel === "visibility" ? "Metric Visibility" : "Threshold Colours"}
-              </h2>
-              <button type="button" onClick={() => setConfigPanel(null)} aria-label="Close">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-6">
-              {configPanel === "visibility" ? (
-                <LiveOpsVisibilityPanel
-                  visibility={visibility}
-                  sectionVisibility={sectionVisibility}
-                  onToggleMetric={toggleVisibility}
-                  onToggleSection={toggleSectionVisibility}
-                  onSelectAll={selectAllVisibility}
-                  onUnselectAll={unselectAllVisibility}
-                  metricDefinitions={METRIC_DEFINITIONS}
-                />
-              ) : (
-                <MetricThresholdPanel
-                  definitions={METRIC_DEFINITIONS}
-                  config={thresholdConfig}
-                  onChange={setStoredThresholds}
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <Modal
+        open={configPanel !== null}
+        onClose={() => setConfigPanel(null)}
+        title={configPanel === "visibility" ? "Metric Visibility" : "Threshold Colours"}
+        placement="drawer"
+        size="md"
+      >
+        {configPanel === "visibility" ? (
+          <LiveOpsVisibilityPanel
+            visibility={visibility}
+            sectionVisibility={sectionVisibility}
+            onToggleMetric={toggleVisibility}
+            onToggleSection={toggleSectionVisibility}
+            onSelectAll={selectAllVisibility}
+            onUnselectAll={unselectAllVisibility}
+            metricDefinitions={METRIC_DEFINITIONS}
+          />
+        ) : (
+          <MetricThresholdPanel
+            definitions={METRIC_DEFINITIONS}
+            config={thresholdConfig}
+            onChange={setStoredThresholds}
+          />
+        )}
+      </Modal>
 
-      {slaModalOpen && isAdmin ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white p-6 shadow-xl dark:bg-slate-900"
-            role="dialog"
-            aria-labelledby="sla-settings-title"
-          >
-            <div className="flex items-center justify-between">
-              <h2 id="sla-settings-title" className="text-lg font-semibold">
-                Real-Time SLA Settings
-              </h2>
-              <button type="button" onClick={() => setSlaModalOpen(false)} aria-label="Close">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="mt-4">
-              <RealtimeSlaSettingsForm
-                initial={slaFormInitial}
-                saving={savingSla}
-                onSave={saveSlaSettings}
-              />
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <Modal
+        open={slaModalOpen && isAdmin}
+        onClose={() => setSlaModalOpen(false)}
+        title="Real-Time SLA Settings"
+        size="sm"
+      >
+        <RealtimeSlaSettingsForm
+          initial={slaFormInitial}
+          saving={savingSla}
+          onSave={saveSlaSettings}
+        />
+      </Modal>
     </div>
   );
 }

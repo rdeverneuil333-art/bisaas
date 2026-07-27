@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AxiosError } from "axios";
-import { ChevronRight, Loader2, X } from "lucide-react";
+import { ChevronRight, Loader2 } from "lucide-react";
 import { apiClient } from "@/services/apiClient";
 import {
   extractDrillDownRowContext,
@@ -12,6 +12,7 @@ import {
 import { resolveMetricId, type MetricCatalogMaps } from "@/lib/reportUtils";
 import type { ReportConfig } from "@/types/reports";
 import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 
 type Props = {
   open: boolean;
@@ -119,99 +120,76 @@ export function ReportDrillDownModal({
     }
   }, [data?.next_cursor]);
 
-  if (!open) return null;
+  const metricLabel = data?.metric_label ?? metricMaps.labelById.get(metricId ?? "") ?? "Interactions";
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
-      <div
-        className="flex h-full w-full max-w-5xl flex-col bg-white shadow-xl dark:bg-slate-900"
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-labelledby="report-drilldown-title"
-      >
-        <div className="flex items-start justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-700">
-          <div className="min-w-0 pr-4">
-            <p className="text-xs font-semibold uppercase tracking-widest text-slate-500">
-              Report drill-down
-            </p>
-            <h2 id="report-drilldown-title" className="text-lg font-semibold">
-              {data?.metric_label ?? metricMaps.labelById.get(metricId ?? "") ?? "Interactions"}
-            </h2>
-            <p className="mt-1 text-sm text-slate-500">{data?.context_label ?? "Loading context…"}</p>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close drill-down">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-auto px-6 py-4">
-          {(isLoading || (isFetching && accumulated.length === 0)) && (
-            <div className="flex items-center justify-center gap-2 py-16 text-slate-500">
-              <Loader2 className="h-5 w-5 animate-spin" />
-              Loading interactions…
-            </div>
-          )}
-          {isError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
-              {formatDrillDownError(error)}
-              <Button variant="secondary" size="sm" className="ml-3" onClick={() => void refetch()}>
-                Retry
-              </Button>
-            </div>
-          )}
-          {!isLoading && !isError && accumulated.length === 0 && (
-            <p className="py-16 text-center text-sm text-slate-500">
-              No interactions match this metric and row context.
-            </p>
-          )}
-          {accumulated.length > 0 && (
-            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
-              <table className="min-w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-800/60">
-                  <tr>
-                    {INTERACTION_COLUMNS.map((column) => (
-                      <th key={column.key} className="px-3 py-2 font-medium">
-                        {column.label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {accumulated.map((item) => (
-                    <tr
-                      key={item.interaction_id}
-                      className="border-t border-slate-100 dark:border-slate-800"
-                    >
-                      {INTERACTION_COLUMNS.map((column) => (
-                        <td key={column.key} className="whitespace-nowrap px-3 py-2">
-                          {formatCellValue(item[column.key])}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        {data?.has_more && (
-          <div className="flex items-center justify-between border-t border-slate-200 px-6 py-4 dark:border-slate-700">
+    <Modal
+      open={open}
+      onClose={onClose}
+      eyebrow="Report drill-down"
+      title={metricLabel}
+      description={data?.context_label ?? (open ? "Loading context…" : undefined)}
+      placement="drawer"
+      size="xl"
+      footer={
+        data?.has_more ? (
+          <div className="flex w-full items-center justify-between gap-3">
             <p className="text-sm text-slate-500">
               Showing {accumulated.length} interaction{accumulated.length === 1 ? "" : "s"}
             </p>
-            <Button
-              variant="secondary"
-              onClick={loadMore}
-              disabled={isFetching}
-              className="gap-1.5"
-            >
+            <Button variant="secondary" onClick={loadMore} disabled={isFetching} className="gap-1.5">
               {isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : <ChevronRight className="h-4 w-4" />}
               Load more
             </Button>
           </div>
-        )}
-      </div>
-    </div>
+        ) : undefined
+      }
+    >
+      {(isLoading || (isFetching && accumulated.length === 0)) && (
+        <div className="flex items-center justify-center gap-2 py-16 text-slate-500">
+          <Loader2 className="h-5 w-5 animate-spin" />
+          Loading interactions…
+        </div>
+      )}
+      {isError && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+          {formatDrillDownError(error)}
+          <Button variant="secondary" size="sm" className="ml-3" onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {!isLoading && !isError && accumulated.length === 0 && (
+        <p className="py-16 text-center text-sm text-slate-500">
+          No interactions match this metric and row context.
+        </p>
+      )}
+      {accumulated.length > 0 && (
+        <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+          <table className="min-w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-800/60">
+              <tr>
+                {INTERACTION_COLUMNS.map((column) => (
+                  <th key={column.key} className="px-3 py-2 font-medium">
+                    {column.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {accumulated.map((item) => (
+                <tr key={item.interaction_id} className="border-t border-slate-100 dark:border-slate-800">
+                  {INTERACTION_COLUMNS.map((column) => (
+                    <td key={column.key} className="whitespace-nowrap px-3 py-2">
+                      {formatCellValue(item[column.key])}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Modal>
   );
 }
