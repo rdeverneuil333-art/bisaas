@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, Moon, Sun, ChevronDown, X } from "lucide-react";
+import { Moon, Sun, ChevronDown, X, Menu } from "lucide-react";
 import { DateRangePicker } from "./DateRangePicker";
 import { CheckboxListActions } from "@/components/ui/CheckboxListActions";
 import { useUiStore, type GlobalFilters } from "@/stores/uiStore";
@@ -22,13 +23,17 @@ const FILTER_LABELS: Record<FilterKey, string> = {
 };
 
 export function TopBar() {
+  const pathname = usePathname();
   const pageTitle = useUiStore((s) => s.pageTitle);
   const darkMode = useUiStore((s) => s.darkMode);
   const toggleDarkMode = useUiStore((s) => s.toggleDarkMode);
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const filters = useUiStore((s) => s.selectedFilters);
   const setFilters = useUiStore((s) => s.setFilters);
   const [openFilter, setOpenFilter] = useState<FilterKey | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+
+  const hideGlobalFilters = pathname.startsWith("/dashboard/realtime");
 
   useMetricsQueryInvalidation();
 
@@ -111,22 +116,34 @@ export function TopBar() {
 
   return (
     <header className="sticky top-0 z-20 shrink-0 border-b border-slate-200/80 bg-white/80 backdrop-blur-xl dark:border-slate-700/60 dark:bg-brand-950/80">
-      <div className="flex flex-col gap-4 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <h1 className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
-            {pageTitle}
-          </h1>
-          {activeFilterCount > 0 && (
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              {activeFilterCount} filter{activeFilterCount !== 1 ? "s" : ""} applied
-            </p>
-          )}
+      <div className="flex flex-col gap-4 px-4 py-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex items-start gap-3">
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            className="btn-ghost -ml-1 rounded-full p-2.5 lg:hidden"
+            aria-label="Open navigation menu"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <div>
+            <h1 className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
+              {pageTitle}
+            </h1>
+            {!hideGlobalFilters && activeFilterCount > 0 && (
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                {activeFilterCount} filter{activeFilterCount !== 1 ? "s" : ""} applied
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <DateRangePicker />
+          {!hideGlobalFilters && (
+            <>
+              <DateRangePicker />
 
-          <div className="relative flex flex-wrap items-center gap-1.5" ref={panelRef} aria-label="Global filters">
+              <div className="relative flex flex-wrap items-center gap-1.5" ref={panelRef} aria-label="Global filters">
             {(Object.keys(FILTER_LABELS) as FilterKey[]).map((key) => {
               const count = filters[key].length;
               return (
@@ -209,11 +226,10 @@ export function TopBar() {
               </div>
             )}
           </div>
+            </>
+          )}
 
-          <div className="ml-1 flex items-center gap-1 border-l border-slate-200 pl-2 dark:border-slate-700">
-            <button type="button" className="btn-ghost rounded-full p-2.5" aria-label="Notifications">
-              <Bell className="h-[18px] w-[18px]" />
-            </button>
+          <div className={cn("ml-1 flex items-center gap-1", !hideGlobalFilters && "border-l border-slate-200 pl-2 dark:border-slate-700")}>
             <button
               type="button"
               onClick={toggleDarkMode}

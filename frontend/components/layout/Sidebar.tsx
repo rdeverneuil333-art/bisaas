@@ -97,12 +97,14 @@ function NavLink({
   icon: Icon,
   collapsed,
   external,
+  onNavigate,
 }: {
   href: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   collapsed: boolean;
   external?: boolean;
+  onNavigate?: () => void;
 }) {
   const pathname = usePathname();
   const active = isActivePath(pathname, href);
@@ -119,7 +121,14 @@ function NavLink({
 
   if (external) {
     return (
-      <a href={href} target="_blank" rel="noopener noreferrer" className={className} aria-label={label}>
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={className}
+        aria-label={label}
+        onClick={onNavigate}
+      >
         {content}
       </a>
     );
@@ -128,7 +137,13 @@ function NavLink({
   // Native anchors bypass Next.js Link interception so navigation still works
   // if the client router is busy (e.g. slicer URL sync via router.replace).
   return (
-    <a href={href} className={className} aria-current={active ? "page" : undefined} aria-label={label}>
+    <a
+      href={href}
+      className={className}
+      aria-current={active ? "page" : undefined}
+      aria-label={label}
+      onClick={onNavigate}
+    >
       {content}
     </a>
   );
@@ -186,9 +201,16 @@ export function Sidebar() {
   const tenant = useTenantStore((s) => s.tenant);
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+  const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
   const logout = useAuthStore((s) => s.logout);
   const isAdmin = user?.role === "admin";
   const showDashboards = Boolean(user?.role && SUPERVISOR_ROLES.has(user.role));
+
+  const closeMobileNav = () => {
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+      setSidebarOpen(false);
+    }
+  };
 
   const [analyticsExpanded, setAnalyticsExpanded] = useLocalStorage("ccpulse_nav_analytics_expanded", true);
   const [dashboardsExpanded, setDashboardsExpanded] = useLocalStorage("ccpulse_nav_dashboards_expanded", true);
@@ -207,13 +229,24 @@ export function Sidebar() {
   }, [pathname, setAnalyticsExpanded, setDashboardsExpanded, setAdminExpanded]);
 
   return (
-    <aside
-      className={cn(
-        "fixed inset-y-0 left-0 z-[100] flex h-screen max-h-screen flex-col overflow-hidden bg-sidebar-gradient text-slate-200 shadow-nav transition-[width] duration-300",
-        sidebarOpen ? "w-64" : "w-[72px]"
-      )}
-      aria-label="Main navigation"
-    >
+    <>
+      {sidebarOpen ? (
+        <button
+          type="button"
+          className="fixed inset-0 z-[90] bg-black/50 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+          aria-label="Close navigation menu"
+        />
+      ) : null}
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-[100] flex h-screen max-h-screen flex-col overflow-hidden bg-sidebar-gradient text-slate-200 shadow-nav transition-[transform,width] duration-300",
+          "w-64",
+          sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
+          sidebarOpen ? "lg:w-64" : "lg:w-[72px]"
+        )}
+        aria-label="Main navigation"
+      >
       <div className="border-b border-white/10 p-3">
         <div className={cn("flex gap-2", sidebarOpen ? "items-start" : "flex-col items-center")}>
           <div className={cn("min-w-0", sidebarOpen ? "flex-1 space-y-2" : "w-full")}>
@@ -243,9 +276,15 @@ export function Sidebar() {
 
       <nav className="scrollbar-thin flex-1 space-y-1 overflow-y-auto overscroll-y-contain p-3">
         {user?.role === "agent" && (
-          <NavLink href="/dashboard/my-performance" label="My Performance" icon={User} collapsed={!sidebarOpen} />
+          <NavLink
+            href="/dashboard/my-performance"
+            label="My Performance"
+            icon={User}
+            collapsed={!sidebarOpen}
+            onNavigate={closeMobileNav}
+          />
         )}
-        <NavLink {...OVERVIEW_LINK} collapsed={!sidebarOpen} />
+        <NavLink {...OVERVIEW_LINK} collapsed={!sidebarOpen} onNavigate={closeMobileNav} />
 
         <CollapsibleNavSection
           id="analytics"
@@ -256,7 +295,7 @@ export function Sidebar() {
           onToggle={() => setAnalyticsExpanded((prev) => !prev)}
         >
           {ANALYTICS_NAV.map((item) => (
-            <NavLink key={item.href} {...item} collapsed={!sidebarOpen} />
+            <NavLink key={item.href} {...item} collapsed={!sidebarOpen} onNavigate={closeMobileNav} />
           ))}
         </CollapsibleNavSection>
 
@@ -270,9 +309,9 @@ export function Sidebar() {
             onToggle={() => setDashboardsExpanded((prev) => !prev)}
           >
             {DASHBOARD_LINKS.map((item) => (
-              <NavLink key={item.href} {...item} collapsed={!sidebarOpen} />
+              <NavLink key={item.href} {...item} collapsed={!sidebarOpen} onNavigate={closeMobileNav} />
             ))}
-            <NavLink {...WALLBOARD_LINK} collapsed={!sidebarOpen} />
+            <NavLink {...WALLBOARD_LINK} collapsed={!sidebarOpen} onNavigate={closeMobileNav} />
           </CollapsibleNavSection>
         )}
 
@@ -286,15 +325,15 @@ export function Sidebar() {
             onToggle={() => setAdminExpanded((prev) => !prev)}
           >
             {ADMIN_LINKS.map((item) => (
-              <NavLink key={item.href} {...item} collapsed={!sidebarOpen} />
+              <NavLink key={item.href} {...item} collapsed={!sidebarOpen} onNavigate={closeMobileNav} />
             ))}
           </CollapsibleNavSection>
         )}
       </nav>
 
       <div className="space-y-1 border-t border-white/10 p-3">
-        <NavLink href="/dashboard/help" label="Help" icon={BookOpen} collapsed={!sidebarOpen} />
-        <NavLink href="/dashboard/settings" label="Settings" icon={Settings} collapsed={!sidebarOpen} />
+        <NavLink href="/dashboard/help" label="Help" icon={BookOpen} collapsed={!sidebarOpen} onNavigate={closeMobileNav} />
+        <NavLink href="/dashboard/settings" label="Settings" icon={Settings} collapsed={!sidebarOpen} onNavigate={closeMobileNav} />
         <div className="flex items-center gap-3 rounded-xl bg-white/5 px-3 py-2.5">
           <div
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-accent text-xs font-semibold text-white"
@@ -319,5 +358,6 @@ export function Sidebar() {
         </div>
       </div>
     </aside>
+    </>
   );
 }

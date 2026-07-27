@@ -21,6 +21,9 @@ import type { DateRange } from "@/stores/uiStore";
 import { apiClient } from "@/services/apiClient";
 import { Button } from "@/components/ui/Button";
 import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { ConfigVersionHistory } from "@/components/config/ConfigVersionHistory";
 import { DateRangeSelector } from "@/components/layout/DateRangeSelector";
 import { MetricPickerPanel } from "@/components/metrics/MetricPickerPanel";
@@ -147,6 +150,7 @@ export default function ReportsPage() {
   const [runError, setRunError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [reportToDelete, setReportToDelete] = useState<SavedReport | null>(null);
   const [comparePrevious, setComparePrevious] = useState(false);
   const [displayMode, setDisplayMode] = useState<ReportDisplayMode>("both");
   const [reportFilters, setReportFilters] = useState<ReportFilters>({});
@@ -161,7 +165,7 @@ export default function ReportsPage() {
     },
   });
 
-  const { data: templates = [] } = useQuery({
+  const { data: templates = [], isLoading: templatesLoading } = useQuery({
     queryKey: ["report-templates"],
     queryFn: async () => {
       const { data } = await apiClient.get<{ items: ReportTemplate[] }>("/reports/templates");
@@ -310,7 +314,6 @@ export default function ReportsPage() {
   };
 
   const deleteReport = async (r: SavedReport) => {
-    if (!confirm(`Delete ${r.name}? This cannot be undone.`)) return;
     setDeletingId(r.report_id);
     try {
       await apiClient.delete(`/reports/${r.report_id}`);
@@ -333,6 +336,7 @@ export default function ReportsPage() {
       toast.error(e instanceof Error ? e.message : "Could not delete report");
     } finally {
       setDeletingId(null);
+      setReportToDelete(null);
     }
   };
 
@@ -471,10 +475,11 @@ export default function ReportsPage() {
         <div className="mt-1 flex max-h-28 flex-wrap gap-2 overflow-y-auto">
           {options.length === 0 && <span className="text-xs text-slate-400">None available</span>}
           {options.map((option) => (
-            <label key={option.id} className="flex items-center gap-1 text-sm">
+            <label key={option.id} className="choice-field">
               <input
                 type="checkbox"
                 checked={selectedIds.includes(option.id)}
+                className="checkbox-field"
                 onChange={(e) =>
                   setReportFilters((prev) => ({
                     ...prev,
@@ -500,22 +505,44 @@ export default function ReportsPage() {
 
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
+      <ConfirmDialog
+        open={reportToDelete !== null}
+        title="Delete report"
+        description={
+          reportToDelete
+            ? `Delete "${reportToDelete.name}"? This cannot be undone.`
+            : "This cannot be undone."
+        }
+        confirmLabel="Delete"
+        loading={deletingId !== null}
+        onConfirm={() => reportToDelete && void deleteReport(reportToDelete)}
+        onCancel={() => setReportToDelete(null)}
+      />
       <aside className="w-full shrink-0 space-y-4 lg:w-64">
         <CollapsibleSection id="templates" title="Report Templates" defaultExpanded>
           <ul className="max-h-56 space-y-2 overflow-y-auto text-sm">
-            {templates.map((template) => (
-              <li key={template.template_id}>
-                <button
-                  type="button"
-                  onClick={() => applyTemplate(template)}
-                  className="w-full rounded-xl px-3 py-2 text-left transition hover:bg-slate-50 dark:hover:bg-brand-800/40"
-                >
-                  <span className="block font-medium">{template.name}</span>
-                  <span className="block text-xs text-slate-500">{template.description}</span>
-                </button>
-              </li>
-            ))}
-            {templates.length === 0 && <li className="text-slate-500">Loading templates…</li>}
+            {templatesLoading
+              ? Array.from({ length: 4 }).map((_, index) => (
+                  <li key={index} aria-busy="true">
+                    <Skeleton className="h-14 w-full rounded-xl" />
+                  </li>
+                ))
+              : templates.length === 0
+                ? (
+                    <li className="text-slate-500">No templates available</li>
+                  )
+                : templates.map((template) => (
+                    <li key={template.template_id}>
+                      <button
+                        type="button"
+                        onClick={() => applyTemplate(template)}
+                        className="w-full rounded-xl px-3 py-2 text-left transition hover:bg-slate-50 dark:hover:bg-brand-800/40"
+                      >
+                        <span className="block font-medium">{template.name}</span>
+                        <span className="block text-xs text-slate-500">{template.description}</span>
+                      </button>
+                    </li>
+                  ))}
           </ul>
         </CollapsibleSection>
         <CollapsibleSection id="saved-reports" title="Saved Reports" defaultExpanded>
@@ -542,7 +569,7 @@ export default function ReportsPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void deleteReport(r)}
+                  onClick={() => setReportToDelete(r)}
                   disabled={deletingId === r.report_id}
                   className="rounded p-1 text-slate-400 hover:bg-critical/10 hover:text-critical disabled:opacity-50"
                   aria-label={`Delete report ${r.name}`}
@@ -567,6 +594,32 @@ export default function ReportsPage() {
       </aside>
 
       <div className="min-w-0 flex-1 space-y-6">
+        <div className="sticky top-0 z-10 -mx-1 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/80 bg-white/90 px-4 py-3 shadow-sm backdrop-blur-xl dark:border-slate-700 dark:bg-brand-950/90">
+          <input
+            type="text"
+            placeholder="Report name"
+            value={reportName}
+            onChange={(e) => setReportName(e.target.value)}
+            className="input-field min-w-[180px] max-w-xs flex-1"
+            aria-label="Report name"
+          />
+          <Button onClick={() => void runReport()} disabled={running || hasCompatibilityErrors}>
+            {running ? "Running…" : "Run Report"}
+          </Button>
+          <Button variant="secondary" onClick={() => void saveReport()} disabled={hasCompatibilityErrors}>
+            Save
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => void openReportInTab()}
+            disabled={running || hasCompatibilityErrors}
+            className="gap-1.5"
+          >
+            <ExternalLink className="h-4 w-4" />
+            View in tab
+          </Button>
+        </div>
+
         <CollapsibleSection
           id="metrics"
           title="Report metrics"
@@ -867,34 +920,20 @@ export default function ReportsPage() {
             />
           )}
           {!hasRun && !running && !runError && (
-            <p className="text-sm text-slate-500">Run the report to preview results.</p>
+            <EmptyState
+              title="No preview yet"
+              description="Configure metrics and filters, then run the report to see results here."
+              action={
+                <Button onClick={() => void runReport()} disabled={running || hasCompatibilityErrors}>
+                  Run Report
+                </Button>
+              }
+            />
           )}
         </CollapsibleSection>
 
-        <CollapsibleSection id="actions" title="Run & export" defaultExpanded>
+        <CollapsibleSection id="actions" title="Export" defaultExpanded>
           <div className="flex flex-wrap items-center gap-3">
-          <input
-            type="text"
-            placeholder="Report name"
-            value={reportName}
-            onChange={(e) => setReportName(e.target.value)}
-            className="input-field max-w-xs"
-          />
-          <Button onClick={() => void runReport()} disabled={running || hasCompatibilityErrors}>
-            {running ? "Running…" : "Run Report"}
-          </Button>
-          <Button variant="secondary" onClick={() => void saveReport()} disabled={hasCompatibilityErrors}>
-            Save
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => void openReportInTab()}
-            disabled={running || hasCompatibilityErrors}
-            className="gap-1.5"
-          >
-            <ExternalLink className="h-4 w-4" />
-            View in tab
-          </Button>
           <Button variant="secondary" onClick={() => void exportReport("csv")}>
             CSV
           </Button>

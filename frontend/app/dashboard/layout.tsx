@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
+import { DashboardLayoutSkeleton } from "@/components/layout/DashboardLayoutSkeleton";
 import { OnboardingScreen } from "@/components/onboarding/OnboardingScreen";
 import { useAuthReady } from "@/hooks/useAuthReady";
 import { useAuthStore } from "@/stores/authStore";
@@ -17,6 +18,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const authReady = useAuthReady();
   const accessToken = useAuthStore((s) => s.accessToken);
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
+  const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
   const { tenant, connectors, setTenant, setConnectors, setAgents, setQueues, hasActiveConnectors } = useTenantStore();
   const [connectorsLoaded, setConnectorsLoaded] = useState(false);
 
@@ -28,6 +30,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       document.body.style.overflow = "";
     };
   }, []);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 1023px)");
+    const syncSidebar = () => {
+      if (mq.matches) setSidebarOpen(false);
+    };
+    syncSidebar();
+    mq.addEventListener("change", syncSidebar);
+    return () => mq.removeEventListener("change", syncSidebar);
+  }, [setSidebarOpen]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -95,7 +107,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <div
         className={cn(
           "relative z-0 flex h-screen min-h-0 min-w-0 flex-col overflow-hidden transition-[padding] duration-300",
-          sidebarOpen ? "pl-64" : "pl-[72px]"
+          "pl-0",
+          sidebarOpen ? "lg:pl-64" : "lg:pl-[72px]"
         )}
       >
         <TopBar />
@@ -104,13 +117,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             {showOnboarding ? (
               <OnboardingScreen tenantName={tenant?.name ?? "CCPulse"} />
             ) : (
-              <Suspense
-                fallback={
-                  <div className="flex min-h-[240px] items-center justify-center">
-                    <div className="h-8 w-8 animate-spin rounded-full border-2 border-brand-600 border-t-transparent" />
-                  </div>
-                }
-              >
+              <Suspense fallback={<DashboardLayoutSkeleton />}>
                 {children}
               </Suspense>
             )}

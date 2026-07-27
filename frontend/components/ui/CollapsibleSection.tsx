@@ -32,9 +32,10 @@ export function CollapsibleSection({
         <button
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
-          className="flex min-w-0 flex-1 items-start gap-2 text-left"
+          className="flex min-w-0 flex-1 items-start gap-2 rounded-xl text-left transition hover:bg-slate-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 dark:hover:bg-brand-800/30"
           aria-expanded={expanded}
           aria-controls={`section-${id}`}
+          aria-label={`${expanded ? "Collapse" : "Expand"} ${title}`}
         >
           <ChevronDown
             className={cn(

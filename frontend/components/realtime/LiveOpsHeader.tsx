@@ -40,7 +40,7 @@ export function LiveOpsHeader({
             <Activity className="h-5 w-5 text-accent" />
           </div>
           <div>
-            <h1 className="font-display text-lg font-semibold tracking-tight sm:text-xl">Live Operations</h1>
+            <h2 className="font-display text-lg font-semibold tracking-tight sm:text-xl">Live Operations</h2>
             <p className="text-xs text-slate-300">Real-time inbound contact centre command view</p>
           </div>
         </div>

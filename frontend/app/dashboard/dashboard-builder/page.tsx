@@ -8,6 +8,7 @@ import { useUiStore } from "@/stores/uiStore";
 import { useTenantStore } from "@/stores/tenantStore";
 import { apiClient } from "@/services/apiClient";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { Card } from "@/components/ui/Card";
@@ -35,6 +36,7 @@ export default function DashboardBuilderPage() {
   const [preview, setPreview] = useState<DashboardRefreshResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [dashboardToDelete, setDashboardToDelete] = useState<SavedDashboard | null>(null);
   const skipRefreshRef = useRef(false);
 
   const { values, setSlicerValue, clearAll } = usePageSlicers([...SLICER_KEYS]);
@@ -172,7 +174,6 @@ export default function DashboardBuilderPage() {
   };
 
   const deleteDashboard = async (dashboard: SavedDashboard) => {
-    if (!confirm(`Delete ${dashboard.name}? This cannot be undone.`)) return;
     setDeletingId(dashboard.dashboard_id);
     try {
       await apiClient.delete(`/dashboards/${dashboard.dashboard_id}`);
@@ -188,6 +189,7 @@ export default function DashboardBuilderPage() {
       toast.error(e instanceof Error ? e.message : "Could not delete dashboard");
     } finally {
       setDeletingId(null);
+      setDashboardToDelete(null);
     }
   };
 
@@ -239,6 +241,19 @@ export default function DashboardBuilderPage() {
 
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
+      <ConfirmDialog
+        open={dashboardToDelete !== null}
+        title="Delete dashboard"
+        description={
+          dashboardToDelete
+            ? `Delete "${dashboardToDelete.name}"? This cannot be undone.`
+            : "This cannot be undone."
+        }
+        confirmLabel="Delete"
+        loading={deletingId !== null}
+        onConfirm={() => dashboardToDelete && void deleteDashboard(dashboardToDelete)}
+        onCancel={() => setDashboardToDelete(null)}
+      />
       <aside className="w-full shrink-0 space-y-4 lg:w-64">
         <Card>
           <h3 className="section-title text-base">Saved Dashboards</h3>
@@ -264,7 +279,7 @@ export default function DashboardBuilderPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void deleteDashboard(dashboard)}
+                  onClick={() => setDashboardToDelete(dashboard)}
                   disabled={deletingId === dashboard.dashboard_id}
                   className="rounded p-1 text-slate-400 hover:bg-critical/10 hover:text-critical disabled:opacity-50"
                   aria-label={`Delete dashboard ${dashboard.name}`}

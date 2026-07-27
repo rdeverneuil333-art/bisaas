@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useState, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AuthShell } from "@/components/auth/AuthShell";
+import { AuthShell, AuthError } from "@/components/auth/AuthShell";
 import { useAuthStore } from "@/stores/authStore";
 import { apiClient } from "@/services/apiClient";
 import { Button } from "@/components/ui/Button";
@@ -88,14 +88,7 @@ function LoginContent() {
             required
           />
         </div>
-        {error && (
-          <p
-            className="rounded-xl bg-critical-light px-3 py-2 text-sm text-critical-dark dark:bg-critical-dark/20 dark:text-critical-light"
-            role="alert"
-          >
-            {error}
-          </p>
-        )}
+        {error ? <AuthError message={error} /> : null}
         <Button type="submit" disabled={loading} className="w-full">
           {loading ? "Signing in…" : "Sign in"}
         </Button>
