@@ -14,6 +14,7 @@ from app.api.v1.routers import (
     dashboards,
     help,
     simulation,
+    version,
     webhooks,
 )
 from app.api.v1.ws import ws_router
@@ -34,6 +35,7 @@ api_v1_router.include_router(admin.router)
 api_v1_router.include_router(ai_query.router)
 api_v1_router.include_router(connectors.router)
 api_v1_router.include_router(simulation.router, prefix="/simulation", tags=["Simulation"])
+api_v1_router.include_router(version.router)
 api_v1_router.include_router(webhooks.router)
 api_v1_router.include_router(ws_router)
 

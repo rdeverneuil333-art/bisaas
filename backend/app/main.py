@@ -19,6 +19,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
+from app.core.version import get_app_version
 from app.core.health import check_db, check_redis
 from app.core.logging import configure_logging
 from app.core.security import decode_jwt_rs256
@@ -72,7 +73,7 @@ def create_app() -> FastAPI:
     configure_logging()
     settings = get_settings()
 
-    app = FastAPI(title="CCaaS Analytics BI", version="0.1.0", docs_url="/docs")
+    app = FastAPI(title="CCaaS Analytics BI", version=get_app_version(), docs_url="/docs")
 
     # CORS
     app.add_middleware(

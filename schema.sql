@@ -200,6 +200,40 @@ CREATE TABLE IF NOT EXISTS saved_dashboards (
 
 CREATE INDEX IF NOT EXISTS idx_saved_dashboards_tenant ON saved_dashboards(tenant_id);
 
+-- Configuration revision history (reports & dashboards)
+CREATE TABLE IF NOT EXISTS report_revisions (
+  revision_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  report_id UUID NOT NULL REFERENCES saved_reports(report_id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES tenants(tenant_id),
+  version_number INTEGER NOT NULL,
+  name VARCHAR NOT NULL,
+  description TEXT,
+  config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  schedule JSONB NOT NULL DEFAULT '{}'::jsonb,
+  changed_by UUID NOT NULL REFERENCES users(user_id),
+  change_note VARCHAR,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT uq_report_revisions_report_version UNIQUE (report_id, version_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_report_revisions_report ON report_revisions(report_id, version_number DESC);
+
+CREATE TABLE IF NOT EXISTS dashboard_revisions (
+  revision_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  dashboard_id UUID NOT NULL REFERENCES saved_dashboards(dashboard_id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES tenants(tenant_id),
+  version_number INTEGER NOT NULL,
+  name VARCHAR NOT NULL,
+  description TEXT,
+  config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  changed_by UUID NOT NULL REFERENCES users(user_id),
+  change_note VARCHAR,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT uq_dashboard_revisions_dashboard_version UNIQUE (dashboard_id, version_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_dashboard_revisions_dashboard ON dashboard_revisions(dashboard_id, version_number DESC);
+
 -- AI query log
 CREATE TABLE IF NOT EXISTS ai_query_log (
   query_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -401,6 +401,64 @@ async def test_report_drilldown_pagination(client, seeded_tenant, test_db):
 
 
 @pytest.mark.anyio
+async def test_report_version_history(client, seeded_tenant):
+    token = await _analyst_token(client, seeded_tenant)
+    report_id = await _create_report(
+        client,
+        token,
+        "Version History",
+        {
+            "metrics": ["total_interactions"],
+            "group_by": "summary",
+            "date_range": {
+                "date_from": "2026-03-23T00:00:00+00:00",
+                "date_to": "2026-03-24T00:00:00+00:00",
+            },
+        },
+    )
+    versions = await client.get(
+        f"/api/v1/reports/{report_id}/versions",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert versions.status_code == 200, versions.text
+    assert len(versions.json()["items"]) == 1
+
+    await client.put(
+        f"/api/v1/reports/{report_id}",
+        json={
+            "name": "Version History Updated",
+            "config": {
+                "metrics": ["total_interactions", "completed_count"],
+                "group_by": "summary",
+                "date_range": {
+                    "date_from": "2026-03-23T00:00:00+00:00",
+                    "date_to": "2026-03-24T00:00:00+00:00",
+                },
+            },
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    versions_after = await client.get(
+        f"/api/v1/reports/{report_id}/versions",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert len(versions_after.json()["items"]) == 2
+
+    restore = await client.post(
+        f"/api/v1/reports/{report_id}/versions/1/restore",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert restore.status_code == 200, restore.text
+
+    report = await client.get(
+        f"/api/v1/reports/{report_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert report.json()["name"] == "Version History"
+    assert report.json()["config"]["metrics"] == ["total_interactions"]
+
+
+@pytest.mark.anyio
 async def test_report_drilldown_viewer_role(client, seeded_tenant):
     analyst_token = await _analyst_token(client, seeded_tenant)
     report_id = await _create_report(
@@ -542,3 +600,61 @@ async def test_report_drilldown_bu_access(client, seeded_tenant, test_db):
     assert total.status_code == 200, total.text
     assert len(total.json()["items"]) >= 1
     assert all(item["agent_id"] == "agent-1" for item in total.json()["items"])
+
+
+@pytest.mark.anyio
+async def test_report_version_history(client, seeded_tenant):
+    token = await _analyst_token(client, seeded_tenant)
+    report_id = await _create_report(
+        client,
+        token,
+        "Version History",
+        {
+            "metrics": ["total_interactions"],
+            "group_by": "summary",
+            "date_range": {
+                "date_from": "2026-03-23T00:00:00+00:00",
+                "date_to": "2026-03-24T00:00:00+00:00",
+            },
+        },
+    )
+    versions = await client.get(
+        f"/api/v1/reports/{report_id}/versions",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert versions.status_code == 200, versions.text
+    assert len(versions.json()["items"]) == 1
+
+    await client.put(
+        f"/api/v1/reports/{report_id}",
+        json={
+            "name": "Version History Updated",
+            "config": {
+                "metrics": ["total_interactions", "completed_count"],
+                "group_by": "summary",
+                "date_range": {
+                    "date_from": "2026-03-23T00:00:00+00:00",
+                    "date_to": "2026-03-24T00:00:00+00:00",
+                },
+            },
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    versions_after = await client.get(
+        f"/api/v1/reports/{report_id}/versions",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert len(versions_after.json()["items"]) == 2
+
+    restore = await client.post(
+        f"/api/v1/reports/{report_id}/versions/1/restore",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert restore.status_code == 200, restore.text
+
+    report = await client.get(
+        f"/api/v1/reports/{report_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert report.json()["name"] == "Version History"
+    assert report.json()["config"]["metrics"] == ["total_interactions"]

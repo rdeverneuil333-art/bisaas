@@ -21,6 +21,7 @@ import type { DateRange } from "@/stores/uiStore";
 import { apiClient } from "@/services/apiClient";
 import { Button } from "@/components/ui/Button";
 import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
+import { ConfigVersionHistory } from "@/components/config/ConfigVersionHistory";
 import { DateRangeSelector } from "@/components/layout/DateRangeSelector";
 import { MetricPickerPanel } from "@/components/metrics/MetricPickerPanel";
 import { dateRangeFromReportConfig, formatDateRangeLabel } from "@/lib/dateRangeUtils";
@@ -553,6 +554,16 @@ export default function ReportsPage() {
             {saved.length === 0 && <li className="text-slate-500">No saved reports yet</li>}
           </ul>
         </CollapsibleSection>
+        {selectedReportId && (
+          <ConfigVersionHistory
+            resourceType="reports"
+            resourceId={selectedReportId}
+            onRestored={() => {
+              const current = saved.find((r) => r.report_id === selectedReportId);
+              if (current) void loadReport(current);
+            }}
+          />
+        )}
       </aside>
 
       <div className="min-w-0 flex-1 space-y-6">

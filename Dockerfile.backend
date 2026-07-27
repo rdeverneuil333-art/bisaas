@@ -31,6 +31,7 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels -r /wheels/requir
 COPY backend /app/backend
 COPY frontend/public/help /app/backend/static/help
 COPY schema.sql /app/schema.sql
+COPY VERSION /app/VERSION
 
 # Healthcheck and readiness endpoints exist in app.main.
 EXPOSE 8000

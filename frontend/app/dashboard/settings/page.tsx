@@ -31,6 +31,14 @@ export default function SettingsPage() {
     },
   });
 
+  const { data: appVersion } = useQuery({
+    queryKey: ["app-version"],
+    queryFn: async () => {
+      const { data: res } = await apiClient.get<{ version: string; name: string }>("/version");
+      return res;
+    },
+  });
+
   useEffect(() => setPageTitle("Account Settings"), [setPageTitle]);
 
   const mfaEnabled = data?.user.mfa_enabled ?? false;
@@ -90,6 +98,14 @@ export default function SettingsPage() {
             </button>
           </div>
         )}
+      </Card>
+
+      <Card>
+        <h2 className="text-lg font-semibold">Application</h2>
+        <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+          {appVersion?.name ?? "CCPulse"} version{" "}
+          <span className="font-medium text-slate-900 dark:text-white">{appVersion?.version ?? "…"}</span>
+        </p>
       </Card>
 
       {disableOpen && (

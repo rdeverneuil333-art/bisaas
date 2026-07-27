@@ -14,6 +14,11 @@ from sqlalchemy import select, update, delete
 from app.core.security import get_current_user, require_roles
 from app.db.models import SavedReport, User as UserModel
 from app.db.session import get_session
+from app.services.config_version_service import (
+    get_report_revision,
+    list_report_revisions,
+    record_report_revision,
+)
 from app.services.report_drilldown import get_report_drilldown
 from app.services.report_service import export_report, list_report_templates, run_report_with_chart
 from app.metrics.compatibility import validate_report_selection
@@ -80,6 +85,8 @@ async def create_report(
         schedule=body.schedule or {},
     )
     session.add(report)
+    await session.flush()
+    await record_report_revision(session, report, user, change_note="Initial save")
     await session.commit()
     return {"report_id": str(report_id), "status": "ok"}
 
@@ -122,17 +129,16 @@ async def update_report(
 ) -> Dict[str, Any]:
     _validate_report_config(body.config)
     rid = uuid.UUID(report_id)
-    stmt = (
-        update(SavedReport)
-        .where(SavedReport.tenant_id == user.tenant_id, SavedReport.report_id == rid)
-        .values(
-            name=body.name,
-            description=body.description,
-            config=body.config,
-            schedule=body.schedule or {},
-        )
-    )
-    await session.execute(stmt)
+    stmt = select(SavedReport).where(SavedReport.tenant_id == user.tenant_id, SavedReport.report_id == rid)
+    report = (await session.execute(stmt)).scalar_one_or_none()
+    if not report:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+
+    report.name = body.name
+    report.description = body.description
+    report.config = body.config
+    report.schedule = body.schedule or {}
+    await record_report_revision(session, report, user, change_note="Saved changes")
     await session.commit()
     return {"status": "ok"}
 
@@ -194,6 +200,83 @@ async def view_report_endpoint(
         "chart_config": chart_config,
         "generated_at": generated_at.isoformat() + "Z",
     }
+
+
+@router.get("/{report_id}/versions")
+async def list_report_versions(
+    report_id: str,
+    user: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
+    session: AsyncSession = Depends(get_session),
+) -> Dict[str, Any]:
+    rid = uuid.UUID(report_id)
+    exists = (
+        await session.execute(
+            select(SavedReport.report_id).where(
+                SavedReport.tenant_id == user.tenant_id, SavedReport.report_id == rid
+            )
+        )
+    ).scalar_one_or_none()
+    if not exists:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    items = await list_report_revisions(session, user.tenant_id, rid)
+    return {"items": items}
+
+
+@router.get("/{report_id}/versions/{version_number}")
+async def get_report_version(
+    report_id: str,
+    version_number: int,
+    user: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
+    session: AsyncSession = Depends(get_session),
+) -> Dict[str, Any]:
+    rid = uuid.UUID(report_id)
+    revision = await get_report_revision(session, user.tenant_id, rid, version_number)
+    if not revision:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found")
+    return {
+        "revision_id": str(revision.revision_id),
+        "report_id": str(revision.report_id),
+        "version_number": revision.version_number,
+        "name": revision.name,
+        "description": revision.description,
+        "config": revision.config,
+        "schedule": revision.schedule,
+        "changed_by": str(revision.changed_by),
+        "change_note": revision.change_note,
+        "created_at": revision.created_at.isoformat() if revision.created_at else None,
+    }
+
+
+@router.post("/{report_id}/versions/{version_number}/restore")
+async def restore_report_version(
+    report_id: str,
+    version_number: int,
+    user: UserModel = Depends(require_roles("admin", "supervisor", "analyst")),
+    session: AsyncSession = Depends(get_session),
+) -> Dict[str, Any]:
+    rid = uuid.UUID(report_id)
+    revision = await get_report_revision(session, user.tenant_id, rid, version_number)
+    if not revision:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found")
+
+    stmt = select(SavedReport).where(SavedReport.tenant_id == user.tenant_id, SavedReport.report_id == rid)
+    report = (await session.execute(stmt)).scalar_one_or_none()
+    if not report:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+
+    _validate_report_config(revision.config or {})
+    report.name = revision.name
+    report.description = revision.description
+    report.config = revision.config or {}
+    report.schedule = revision.schedule or {}
+    await record_report_revision(
+        session,
+        report,
+        user,
+        change_note=f"Restored version {version_number}",
+    )
+    await session.commit()
+    return {"status": "ok", "version_number": version_number}
 
 
 @router.get("/{report_id}/drill-down")

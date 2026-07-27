@@ -13,6 +13,7 @@ import { ErrorCard } from "@/components/ui/ErrorCard";
 import { Card } from "@/components/ui/Card";
 import { MetricPickerPanel } from "@/components/metrics/MetricPickerPanel";
 import { DashboardWidgetCard } from "@/components/dashboards/DashboardWidget";
+import { ConfigVersionHistory } from "@/components/config/ConfigVersionHistory";
 import { SlicerBar } from "@/components/slicers/SlicerBar";
 import { usePageSlicers } from "@/hooks/usePageSlicers";
 import { CHANNEL_OPTIONS } from "@/lib/slicerFilters";
@@ -275,6 +276,16 @@ export default function DashboardBuilderPage() {
             {saved.length === 0 && <li className="text-slate-500">No saved dashboards yet</li>}
           </ul>
         </Card>
+        {selectedDashboardId && (
+          <ConfigVersionHistory
+            resourceType="dashboards"
+            resourceId={selectedDashboardId}
+            onRestored={() => {
+              const current = saved.find((d) => d.dashboard_id === selectedDashboardId);
+              if (current) void loadDashboard(current);
+            }}
+          />
+        )}
       </aside>
 
       <div className="min-w-0 flex-1 space-y-6">

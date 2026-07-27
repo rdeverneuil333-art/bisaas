@@ -18,6 +18,7 @@ htmlcov/
 .coverage
 
 # IDE and OS
+.cursor/
 .idea/
 .vscode/
 *.swp
