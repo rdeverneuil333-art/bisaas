@@ -19,7 +19,7 @@ import matplotlib.pyplot as plt
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Campaign, Interaction, Queue, SavedReport, Tenant
+from app.db.models import Agent, Campaign, Interaction, Queue, SavedReport, Tenant
 from app.metrics.catalog import METRIC_BY_ID, get_metric_label, get_metric_unit
 from app.services.metrics_engine import MetricFilters, MetricsEngine
 from app.services.bu_access_service import BUAccessService
@@ -915,6 +915,22 @@ def _sql_metric_names(metrics: List[str]) -> List[str]:
     return out
 
 
+def _agent_join() -> Any:
+    return and_(
+        Agent.tenant_id == Interaction.tenant_id,
+        Agent.connector_id == Interaction.connector_id,
+        Agent.external_id == Interaction.agent_id,
+    )
+
+
+def _team_id_expression() -> Any:
+    return func.coalesce(Interaction.team_id, Agent.team_id)
+
+
+def _team_name_expression() -> Any:
+    return func.coalesce(Interaction.team_name, Agent.team_name)
+
+
 def _bucket_expression(group_by: str, session: AsyncSession) -> Any:
     dialect = session.bind.dialect.name
     if group_by == "date":
@@ -959,12 +975,13 @@ def _group_select_cols(group_by: str, session: AsyncSession) -> Tuple[List[Any],
     if group_by == "disposition":
         return ([Interaction.disposition_name.label("disposition_name")], [Interaction.disposition_name], needs_campaign)
     if group_by == "team":
+        team_id_expr = _team_id_expression()
         return (
             [
-                Interaction.team_id.label("team_id"),
-                func.max(Interaction.team_name).label("team_name"),
+                team_id_expr.label("team_id"),
+                func.max(_team_name_expression()).label("team_name"),
             ],
-            [Interaction.team_id, Interaction.team_name],
+            [team_id_expr],
             needs_campaign,
         )
     if group_by == "campaign":
@@ -1061,6 +1078,8 @@ async def _run_grouped_report(
         select_cols.append(metric_cols[metric_name])
 
     stmt = select(*select_cols).select_from(Interaction)
+    if group_by == "team":
+        stmt = stmt.outerjoin(Agent, _agent_join())
     if needs_campaign:
         stmt = stmt.outerjoin(
             Campaign,
@@ -1077,7 +1096,7 @@ async def _run_grouped_report(
     elif group_by == "disposition":
         stmt = stmt.where(Interaction.disposition_name.isnot(None))
     elif group_by == "team":
-        stmt = stmt.where(Interaction.team_id.isnot(None))
+        stmt = stmt.where(_team_id_expression().isnot(None))
     elif group_by == "campaign":
         stmt = stmt.where(Interaction.campaign_id.isnot(None))
 

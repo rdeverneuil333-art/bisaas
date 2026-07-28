@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import Link from "next/link";
 import { AuthError, AuthShell, AuthSuccess } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { apiClient } from "@/services/apiClient";
@@ -38,7 +39,15 @@ export default function ForgotPasswordPage() {
       heroBadge="Reset links expire for your security"
     >
       {sent ? (
-        <AuthSuccess message="Check your email. Click the link or use the code to reset your password." />
+        <div className="space-y-4">
+          <AuthSuccess message="Check your email. Click the link or use the code to reset your password." />
+          <Link
+            href={email ? `/reset-password?email=${encodeURIComponent(email)}` : "/reset-password"}
+            className="btn-secondary block w-full text-center no-underline"
+          >
+            Enter reset code
+          </Link>
+        </div>
       ) : (
         <form onSubmit={onSubmit} className="space-y-4">
           <div>

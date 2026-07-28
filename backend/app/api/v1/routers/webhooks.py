@@ -12,7 +12,7 @@ from app.db.models import Connector as ConnectorModel
 from app.db.models import MetricsCache
 from app.db.session import create_engine_from_settings, create_session_factory
 from app.services.crypto.fernet import decrypt_json
-from app.services.webhook_recompute import recompute_tenant_live
+from app.services.webhook_recompute import build_new_interaction_event_payload, recompute_tenant_live
 
 from connectors.aircall import AircallConnector
 from connectors.amazon_connect import AmazonConnectConnector
@@ -76,7 +76,6 @@ async def aircall_webhook(connector_id: str, request: Request) -> dict:
 
     payload = await request.json()
     interaction = connector.normalise_interaction(payload)
-    event_type = (payload.get("event") or payload.get("event_type") or payload.get("type") or "").strip()
 
     settings = get_settings()
     engine = create_engine_from_settings(settings)
@@ -85,19 +84,8 @@ async def aircall_webhook(connector_id: str, request: Request) -> dict:
         interaction_id = await connector.save_interaction(session, interaction)
         await session.commit()
 
-    # Non-blocking recompute + publish.
-    new_interaction_payload = None
-    if event_type == "call.ended":
-        new_interaction_payload = {
-            "interaction_id": str(interaction_id),
-            "agent_name": interaction.agent_name,
-            "queue_name": interaction.queue_name,
-            "channel": interaction.channel,
-            "direction": interaction.direction,
-            "duration_seconds": interaction.duration_seconds,
-            "abandoned": interaction.abandoned,
-            "started_at": interaction.started_at.isoformat() if interaction.started_at else None,
-        }
+    # Non-blocking recompute + publish (always emit new_interaction alongside snapshot/kpi_update).
+    new_interaction_payload = build_new_interaction_event_payload(interaction_id, interaction)
     asyncio.create_task(recompute_tenant_live(connector_model.tenant_id, new_interaction=new_interaction_payload))
     return {"status": "ok"}
 
@@ -130,7 +118,6 @@ async def amazon_connect_webhook(connector_id: str, request: Request) -> dict:
 
     payload = await request.json()
     interaction = connector.normalise_interaction(payload)
-    event_type = (payload.get("event") or payload.get("event_type") or payload.get("type") or "").strip()
 
     settings = get_settings()
     engine = create_engine_from_settings(settings)
@@ -139,18 +126,7 @@ async def amazon_connect_webhook(connector_id: str, request: Request) -> dict:
         interaction_id = await connector.save_interaction(session, interaction)
         await session.commit()
 
-    new_interaction_payload = None
-    if event_type == "ContactDisconnected":
-        new_interaction_payload = {
-            "interaction_id": str(interaction_id),
-            "agent_name": interaction.agent_name,
-            "queue_name": interaction.queue_name,
-            "channel": interaction.channel,
-            "direction": interaction.direction,
-            "duration_seconds": interaction.duration_seconds,
-            "abandoned": interaction.abandoned,
-            "started_at": interaction.started_at.isoformat() if interaction.started_at else None,
-        }
+    new_interaction_payload = build_new_interaction_event_payload(interaction_id, interaction)
     asyncio.create_task(recompute_tenant_live(connector_model.tenant_id, new_interaction=new_interaction_payload))
     return {"status": "ok"}
 

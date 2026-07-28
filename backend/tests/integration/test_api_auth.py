@@ -9,6 +9,29 @@ import pytest
 
 
 @pytest.mark.anyio
+async def test_password_reset_flow(client, seeded_tenant, fake_redis):
+    email = seeded_tenant["analyst_email"]
+    forgot = await client.post("/api/v1/auth/forgot-password", json={"email": email})
+    assert forgot.status_code == 200
+
+    stored = await fake_redis.get(f"otp:{email}")
+    assert stored is not None
+    otp = stored.decode("utf-8") if isinstance(stored, (bytes, bytearray)) else str(stored)
+
+    reset = await client.post(
+        "/api/v1/auth/reset-password",
+        json={"email": email, "otp": otp, "new_password": "NewPassword123!"},
+    )
+    assert reset.status_code == 200
+
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "NewPassword123!"},
+    )
+    assert login.status_code == 200
+
+
+@pytest.mark.anyio
 async def test_full_flow_login_to_metrics(client, seeded_tenant):
     res = await client.post(
         "/api/v1/auth/login",

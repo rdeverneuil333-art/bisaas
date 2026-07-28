@@ -51,6 +51,24 @@ def _feed_row_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def build_new_interaction_event_payload(
+    interaction_id: uuid.UUID | str,
+    interaction: Any,
+) -> Dict[str, Any]:
+    """Build WebSocket payload for a newly saved interaction."""
+    started_at = getattr(interaction, "started_at", None)
+    return {
+        "interaction_id": str(interaction_id),
+        "agent_name": getattr(interaction, "agent_name", None),
+        "queue_name": getattr(interaction, "queue_name", None),
+        "channel": getattr(interaction, "channel", None),
+        "direction": getattr(interaction, "direction", None),
+        "duration_seconds": getattr(interaction, "duration_seconds", None),
+        "abandoned": bool(getattr(interaction, "abandoned", False)),
+        "started_at": started_at.isoformat() if started_at is not None else None,
+    }
+
+
 async def _tenant_day_bounds(
     session: AsyncSession,
     tenant_id: uuid.UUID,

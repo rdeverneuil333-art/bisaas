@@ -1,10 +1,11 @@
 "use client";
 
 import { FormEvent, Suspense, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import toast from "react-hot-toast";
 import { isAxiosError } from "axios";
-import { AuthError, AuthLoading, AuthShell } from "@/components/auth/AuthShell";
+import { AuthError, AuthShell } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { apiClient } from "@/services/apiClient";
 
@@ -20,7 +21,7 @@ function ResetPasswordContent() {
 
   useEffect(() => {
     const emailParam = searchParams.get("email");
-    const otpParam = searchParams.get("otp");
+    const otpParam = searchParams.get("otp") ?? searchParams.get("token");
     if (emailParam) setEmail(emailParam);
     if (otpParam) setOtp(otpParam);
   }, [searchParams]);
@@ -54,7 +55,7 @@ function ResetPasswordContent() {
         new_password: password,
       });
       toast.success("Password updated successfully");
-      setTimeout(() => router.push("/login"), 2000);
+      router.push("/login");
     } catch (err) {
       if (isAxiosError(err)) {
         const detail = (err.response?.data as { detail?: string } | undefined)?.detail;
@@ -68,13 +69,7 @@ function ResetPasswordContent() {
   };
 
   return (
-    <AuthShell
-      title="Choose a new password"
-      subtitle="Enter the code from your email and set a strong new password"
-      heroTitle="Secure your account."
-      heroDescription="Use a unique password with at least 8 characters to protect your analytics workspace."
-      heroBadge="Passwords are never stored in plain text"
-    >
+    <AuthShell title="Choose a new password" subtitle="Enter the code from your email and set a strong new password">
       <form onSubmit={onSubmit} className="space-y-4">
         <div>
           <label htmlFor="email" className="text-sm font-medium text-slate-700 dark:text-slate-300">
@@ -83,6 +78,7 @@ function ResetPasswordContent() {
           <input
             id="email"
             type="email"
+            autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="input-field mt-1.5"
@@ -96,6 +92,8 @@ function ResetPasswordContent() {
           <input
             id="otp"
             type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
             value={otp}
             onChange={(e) => setOtp(e.target.value)}
             className="input-field mt-1.5 font-mono tracking-wider"
@@ -109,6 +107,7 @@ function ResetPasswordContent() {
           <input
             id="password"
             type="password"
+            autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className="input-field mt-1.5"
@@ -123,6 +122,7 @@ function ResetPasswordContent() {
           <input
             id="confirmPassword"
             type="password"
+            autoComplete="new-password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             className="input-field mt-1.5"
@@ -130,18 +130,30 @@ function ResetPasswordContent() {
             minLength={8}
           />
         </div>
-        {error && <AuthError message={error} />}
+        {error ? <AuthError message={error} /> : null}
         <Button type="submit" disabled={loading} className="w-full">
           {loading ? "Updating…" : "Update password"}
         </Button>
       </form>
+
+      <p className="mt-5 text-center text-sm">
+        <Link href="/login" className="font-medium text-brand-600 hover:text-brand-700 dark:text-accent">
+          Back to sign in
+        </Link>
+      </p>
     </AuthShell>
   );
 }
 
 export default function ResetPasswordPage() {
   return (
-    <Suspense fallback={<AuthLoading />}>
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-mesh-light dark:bg-brand-950">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-brand-600 border-t-transparent" />
+        </div>
+      }
+    >
       <ResetPasswordContent />
     </Suspense>
   );

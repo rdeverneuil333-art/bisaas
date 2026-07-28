@@ -675,6 +675,8 @@ export default function ReportsPage() {
               { id: "summary", label: "Summary (no grouping)" },
               { id: "agent", label: "Agent" },
               { id: "queue", label: "Queue" },
+              { id: "team", label: "Team" },
+              { id: "disposition", label: "Disposition" },
             ]).map((option) => {
               const disabled =
                 metrics.length > 0 &&

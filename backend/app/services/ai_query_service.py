@@ -8,11 +8,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.db.models import AIQueryLog, Connector, Queue, User as UserModel
+from app.db.models import AIQueryLog, Connector, Interaction, Queue, User as UserModel
 from app.services.metrics_engine import MetricFilters, MetricsEngine
 
 SYSTEM_PROMPT = """You are an expert contact centre analyst AI assistant.
@@ -72,21 +72,40 @@ class AiQueryService:
                 )
             )
         ).all()
-        connectors = [{"platform": p, "name": n or p} for p, n in connector_rows]
-
         queue_rows = (
             await self.session.execute(
-                select(Queue.external_id, Queue.name).where(
-                    Queue.tenant_id == tenant_id,
-                    Queue.is_active.is_(True),
-                )
+                select(Queue.external_id, Queue.name).where(Queue.tenant_id == tenant_id)
             )
         ).all()
 
+        connectors = [{"platform": p, "name": n or p} for p, n in connector_rows]
+
+        queue_catalog: Dict[str, str] = {
+            str(queue_id): (queue_name or str(queue_id))
+            for queue_id, queue_name in queue_rows
+            if queue_id
+        }
+        interaction_queue_rows = (
+            await self.session.execute(
+                select(
+                    Interaction.queue_id,
+                    func.max(Interaction.queue_name).label("queue_name"),
+                )
+                .where(
+                    Interaction.tenant_id == tenant_id,
+                    Interaction.started_at >= today_start,
+                    Interaction.started_at <= now,
+                    Interaction.queue_id.isnot(None),
+                )
+                .group_by(Interaction.queue_id)
+            )
+        ).all()
+        for queue_id, queue_name in interaction_queue_rows:
+            if queue_id:
+                queue_catalog.setdefault(str(queue_id), queue_name or str(queue_id))
+
         queue_performance: List[Dict[str, Any]] = []
-        for queue_id, queue_name in queue_rows:
-            if not queue_id:
-                continue
+        for queue_id, queue_name in queue_catalog.items():
             queue_filters = MetricFilters(
                 date_from=today_start,
                 date_to=now,

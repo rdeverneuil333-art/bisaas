@@ -48,6 +48,56 @@ async def _run_report(client, token: str, report_id: str) -> dict:
 
 
 @pytest.mark.anyio
+async def test_report_group_by_team_uses_agent_team(client, seeded_tenant, test_db):
+    tenant_id = seeded_tenant["tenant_id"]
+    connector_id = seeded_tenant["connector_id"]
+    test_db.add_all(
+        [
+            Agent(
+                tenant_id=tenant_id,
+                connector_id=connector_id,
+                external_id="agent-1",
+                name="Agent 1",
+                team_id="team-a",
+                team_name="Team Alpha",
+                is_active=True,
+            ),
+            Agent(
+                tenant_id=tenant_id,
+                connector_id=connector_id,
+                external_id="agent-2",
+                name="Agent 2",
+                team_id="team-b",
+                team_name="Team Beta",
+                is_active=True,
+            ),
+        ]
+    )
+    await test_db.commit()
+
+    token = await _analyst_token(client, seeded_tenant)
+    report_id = await _create_report(
+        client,
+        token,
+        "Team Report",
+        {
+            "metrics": ["total_interactions"],
+            "group_by": "team",
+            "date_range": {
+                "date_from": "2026-03-23T00:00:00+00:00",
+                "date_to": "2026-03-24T00:00:00+00:00",
+            },
+            "display_mode": "table",
+        },
+    )
+    result = await _run_report(client, token, report_id)
+    rows = result["data"]
+    team_names = {row.get("team_name") for row in rows}
+    assert "Team Alpha" in team_names
+    assert "Team Beta" in team_names
+
+
+@pytest.mark.anyio
 async def test_report_view_endpoint(client, seeded_tenant):
     token = await _analyst_token(client, seeded_tenant)
     report_id = await _create_report(

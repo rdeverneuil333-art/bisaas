@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import select
 
-from app.db.models import AIQueryLog, User
+from app.db.models import AIQueryLog, Interaction, User
 
 
 @pytest.mark.asyncio
@@ -41,6 +42,65 @@ async def test_ai_query_success(client, seeded_tenant):
     assert "answer" in body
     assert isinstance(body["answer"], str)
     assert body["answer"]
+
+
+@pytest.mark.anyio
+async def test_ai_query_context_includes_queue_performance(seeded_tenant, test_db):
+    analyst_rows = await test_db.execute(
+        select(User).where(User.email == seeded_tenant["analyst_email"])
+    )
+    analyst = analyst_rows.scalar_one()
+
+    now = datetime.now(timezone.utc)
+    test_db.add(
+        Interaction(
+            tenant_id=seeded_tenant["tenant_id"],
+            connector_id=seeded_tenant["connector_id"],
+            external_id="call-today",
+            platform="aircall",
+            direction="inbound",
+            channel="voice",
+            agent_id="agent-1",
+            agent_name="Agent 1",
+            queue_id=seeded_tenant["queue_external_id"],
+            queue_name="Support",
+            started_at=now,
+            answered_at=now,
+            ended_at=now,
+            duration_seconds=120,
+            talk_time_seconds=100,
+            hold_time_seconds=0,
+            queue_time_seconds=10,
+            wrap_time_seconds=0,
+            ring_time_seconds=0,
+            transfer_count=0,
+            transferred=False,
+            abandoned=False,
+            voicemail=False,
+            recording_url=None,
+            tags=[],
+            csat_score=4.5,
+            nps_score=8,
+            resolution_status=None,
+            fcr=True,
+            repeat_contact=False,
+            raw_payload={},
+        )
+    )
+    await test_db.commit()
+
+    from app.services.ai_query_service import AiQueryService
+
+    service = AiQueryService(test_db)
+    snapshot = await service._build_context_snapshot(seeded_tenant["tenant_id"], analyst)
+
+    assert "queue_performance" in snapshot
+    assert len(snapshot["queue_performance"]) >= 1
+    row = snapshot["queue_performance"][0]
+    assert row["queue_name"] == "Support"
+    assert row["calls_offered"] >= 1
+    assert isinstance(row["service_level"], float)
+    assert isinstance(row["abandon_rate"], float)
 
 
 @pytest.mark.asyncio

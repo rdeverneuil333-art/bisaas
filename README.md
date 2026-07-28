@@ -42,7 +42,7 @@ See `.env.example` for the full list of required and optional configuration valu
 - OAuth sign-in (Google and Microsoft) and password reset via email OTP
 - TOTP multi-factor authentication (per-user setup and tenant-level MFA policy)
 - Per-tenant timezone configuration applied across dashboards and live views
-- CCaaS connectors: Aircall (webhooks, sync, disposition tags) and Amazon Connect (webhooks)
+- CCaaS connectors: Aircall (webhooks, sync, disposition tags) and Amazon Connect (webhooks, historical backfill via search_contacts)
 - Normalised interactions schema with paginated interaction search and detail API
 - Metrics engine with pre-built KPIs (volume, abandon rate, AHT, service level, throughput, and more)
 - Real-time dashboard and wallboard via WebSocket (live KPIs, queue status, interaction feed, agents available)
@@ -62,4 +62,3 @@ See `.env.example` for the full list of required and optional configuration valu
 - Five9, Zendesk, Freshdesk, and Dialpad connectors not built
 - Report scheduling requires SMTP configuration
 - OAuth requires Google/Microsoft environment variables
-- Amazon Connect backfill implemented in amazon_connect.py via search_contacts() API
