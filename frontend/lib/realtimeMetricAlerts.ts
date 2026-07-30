@@ -1,5 +1,6 @@
 import type { MetricDisplayFormat } from "@/components/realtime/AnimatedMetricValue";
 import type { LiveMetrics } from "@/stores/realtimeStore";
+import { THRESHOLD_EXCLUDED_METRIC_KEYS } from "@/lib/realtimeMetricDefinitions";
 
 export type TierColor = "green" | "orange" | "red";
 
@@ -43,7 +44,6 @@ export const METRIC_ALERT_FORMATS: Record<string, MetricDisplayFormat> = {
   avg_handle_time_today: "duration",
   avg_speed_of_answer: "seconds",
   service_level_realtime: "percent",
-  sla_today: "percent",
   agents_enabled: "count",
   agents_available: "count",
   agents_occupied_approx: "count",
@@ -52,8 +52,6 @@ export const METRIC_ALERT_FORMATS: Record<string, MetricDisplayFormat> = {
 
 /** Shared threshold keys across differently named live metric fields. */
 export const THRESHOLD_KEY_ALIASES: Record<string, string[]> = {
-  sla_today: ["service_level_realtime"],
-  service_level_realtime: ["sla_today"],
   abandon_rate_today: ["true_abandon_rate"],
   true_abandon_rate: ["abandon_rate_today"],
 };
@@ -88,6 +86,7 @@ export function normalizeThresholdConfig(stored: unknown): MetricThresholdConfig
   if (!stored || typeof stored !== "object") return {};
   const result: MetricThresholdConfig = {};
   for (const [key, val] of Object.entries(stored as Record<string, unknown>)) {
+    if (THRESHOLD_EXCLUDED_METRIC_KEYS.has(key)) continue;
     if (isRule(val)) result[key] = val;
   }
   return result;

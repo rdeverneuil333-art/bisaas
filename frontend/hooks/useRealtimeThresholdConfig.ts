@@ -5,7 +5,7 @@ import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { useRealtimeMetricAlerts } from "@/hooks/useRealtimeMetricAlerts";
 import { useAuthStore } from "@/stores/authStore";
 import type { LiveMetrics } from "@/stores/realtimeStore";
-import { REALTIME_METRIC_DEFINITIONS } from "@/lib/realtimeMetricDefinitions";
+import { REALTIME_THRESHOLD_METRIC_DEFINITIONS } from "@/lib/realtimeMetricDefinitions";
 import {
   normalizeThresholdConfig,
   thresholdStorageKey,
@@ -27,7 +27,7 @@ export function useRealtimeThresholdConfig(liveMetrics: LiveMetrics) {
   const { tierColors } = useRealtimeMetricAlerts(
     liveMetrics,
     thresholdConfig,
-    REALTIME_METRIC_DEFINITIONS
+    REALTIME_THRESHOLD_METRIC_DEFINITIONS
   );
 
   return {

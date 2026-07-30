@@ -35,11 +35,15 @@ import { apiClient } from "@/services/apiClient";
 import { cn } from "@/lib/utils";
 import { mapKpisToLiveMetrics, type SnapshotKpis } from "@/lib/realtimeKpis";
 import type { HoursBreakdown, SlaBands } from "@/stores/realtimeStore";
-import { REALTIME_METRIC_DEFINITIONS } from "@/lib/realtimeMetricDefinitions";
+import { REALTIME_METRIC_DEFINITIONS, REALTIME_THRESHOLD_METRIC_DEFINITIONS } from "@/lib/realtimeMetricDefinitions";
 import {
   DEFAULT_SECTION_VISIBILITY,
+  DEFAULT_SECTION_ORDER,
   LIVE_OPS_SECTIONS,
+  mergeSectionOrder,
   metricKeysForLiveOpsSection,
+  moveSectionInOrder,
+  sectionOrderStorageKey,
   type LiveOpsSectionId,
 } from "@/lib/liveOpsSections";
 import {
@@ -122,6 +126,10 @@ export default function LiveOperationsPage() {
     Record<LiveOpsSectionId, boolean>
   >(SECTION_VISIBILITY_KEY, DEFAULT_SECTION_VISIBILITY);
   const [storedOrder, setStoredOrder] = useLocalStorage<string[]>(ORDER_KEY, DEFAULT_ORDER);
+  const [storedSectionOrder, setStoredSectionOrder] = useLocalStorage<LiveOpsSectionId[]>(
+    sectionOrderStorageKey(userId),
+    DEFAULT_SECTION_ORDER
+  );
   const [storedThresholds, setStoredThresholds] = useLocalStorage<MetricThresholdConfig>(
     thresholdStorageKey(userId),
     {}
@@ -132,7 +140,11 @@ export default function LiveOperationsPage() {
     [storedThresholds]
   );
 
-  const { tierColors } = useRealtimeMetricAlerts(liveMetrics, thresholdConfig, METRIC_DEFINITIONS);
+  const { tierColors } = useRealtimeMetricAlerts(
+    liveMetrics,
+    thresholdConfig,
+    REALTIME_THRESHOLD_METRIC_DEFINITIONS
+  );
 
   const visibility = useMemo(
     () => ({ ...DEFAULT_VISIBILITY, ...storedVisibility }),
@@ -145,6 +157,13 @@ export default function LiveOperationsPage() {
   );
 
   const metricOrder = useMemo(() => mergeMetricOrder(storedOrder), [storedOrder]);
+
+  const sectionOrder = useMemo(() => mergeSectionOrder(storedSectionOrder), [storedSectionOrder]);
+
+  const orderedVisibleSections = useMemo(
+    () => sectionOrder.filter((sectionId) => sectionVisibility[sectionId] ?? true),
+    [sectionOrder, sectionVisibility]
+  );
 
   const orderedVisibleMetrics = useMemo(
     () => metricOrder.filter((key) => visibility[key]),
@@ -160,6 +179,15 @@ export default function LiveOperationsPage() {
       });
     },
     [setStoredOrder]
+  );
+
+  const handleMoveSection = useCallback(
+    (sectionId: LiveOpsSectionId, direction: "up" | "down") => {
+      setStoredSectionOrder((prev) =>
+        moveSectionInOrder(mergeSectionOrder(prev), sectionId, direction)
+      );
+    },
+    [setStoredSectionOrder]
   );
 
   const slaTargetPercent = metricNumber(liveMetrics.realtime_sla_percent) ?? 80;
@@ -354,10 +382,163 @@ export default function LiveOperationsPage() {
   const inboundSectionKeys = orderedMetricsForSection(orderedVisibleMetrics, "inbound");
   const performanceSectionKeys = orderedMetricsForSection(orderedVisibleMetrics, "performance");
 
-  const showAgentsSection = sectionVisibility.agents ?? true;
-  const showInboundSection = sectionVisibility.inbound ?? true;
-  const showPerformanceSection = sectionVisibility.performance ?? true;
-  const showCallActivitySection = sectionVisibility.call_activity ?? true;
+  const renderLiveOpsSection = useCallback(
+    (sectionId: LiveOpsSectionId) => {
+      switch (sectionId) {
+        case "agents":
+          return (
+            <LiveOpsSection title="Agents Right Now" subtitle="Live agent pool and presence">
+              <div className="grid gap-4 xl:grid-cols-2">
+                {agentSectionKeys.length > 0 ? (
+                  <LiveMetricGrid
+                    orderedKeys={agentSectionKeys}
+                    onReorder={handleMetricReorder}
+                    renderTile={renderMetric}
+                  />
+                ) : (
+                  <p className="text-sm text-slate-500">
+                    No agent metrics visible. Use Visibility to enable tiles.
+                  </p>
+                )}
+                <AgentPresenceTable agents={agentsPresence} />
+              </div>
+            </LiveOpsSection>
+          );
+        case "inbound":
+          return (
+            <LiveOpsSection title="Inbound Right Now" subtitle="Current inbound demand and queue breakdown">
+              {inboundSectionKeys.length > 0 ? (
+                <LiveMetricGrid
+                  orderedKeys={inboundSectionKeys}
+                  onReorder={handleMetricReorder}
+                  renderTile={renderMetric}
+                />
+              ) : null}
+              <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                <LiveStreamMetricChart
+                  metricKey="queued_now"
+                  title="Queue depth"
+                  subtitle="Live — last 2 minutes"
+                  paused={paused}
+                />
+                <LiveStreamMetricChart
+                  metricKey="calls_active"
+                  title="Active calls"
+                  subtitle="Live — last 2 minutes"
+                  stroke="var(--chart-line-secondary)"
+                  paused={paused}
+                />
+              </div>
+              <div className="mt-4 grid gap-4 lg:grid-cols-3">
+                <div className="lg:col-span-2">
+                  <TeamQueueStackedChart data={teamQueueBreakdown} />
+                </div>
+                <GlassCard glassSize="sm" className="p-3 shadow-sm">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Queue status
+                  </p>
+                  {queueStatuses.length === 0 ? (
+                    <p className="mt-4 text-center text-sm text-slate-500">
+                      Waiting for queue snapshot…
+                    </p>
+                  ) : (
+                    <ul className="mt-3 max-h-56 space-y-2 overflow-y-auto text-sm">
+                      {queueStatuses.map((q) => (
+                        <li
+                          key={q.queue_id}
+                          className="rounded-lg border border-slate-100 px-3 py-2 dark:border-slate-800"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium">{q.queue_name}</span>
+                            <span
+                              className={cn(
+                                "text-xs font-semibold",
+                                q.sla_pct >= 80
+                                  ? "text-good"
+                                  : q.sla_pct >= 70
+                                    ? "text-warn"
+                                    : "text-critical"
+                              )}
+                            >
+                              {q.sla_pct}% SLA
+                            </span>
+                          </div>
+                          <dl className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                            <div>
+                              <dt>Waiting</dt>
+                              <dd className="font-medium text-slate-800 dark:text-slate-200">
+                                {q.waiting}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>Longest</dt>
+                              <dd>{q.longest_wait_seconds}s</dd>
+                            </div>
+                            <div>
+                              <dt>On call</dt>
+                              <dd>{q.agents_on_call}</dd>
+                            </div>
+                          </dl>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </GlassCard>
+              </div>
+              <div className="mt-5 grid gap-4 lg:grid-cols-3">
+                <div className="lg:col-span-2">
+                  <HourlyVolumeChart data={hourlyVolume} />
+                </div>
+                <HoursBreakdownPanel data={hoursBreakdown ?? DEFAULT_HOURS_BREAKDOWN} />
+              </div>
+            </LiveOpsSection>
+          );
+        case "performance":
+          return (
+            <LiveOpsSection title="Performance Today" subtitle="Abandonment, speed, and service level">
+              {performanceSectionKeys.length > 0 ? (
+                <LiveMetricGrid
+                  orderedKeys={performanceSectionKeys}
+                  onReorder={handleMetricReorder}
+                  renderTile={renderMetric}
+                />
+              ) : (
+                <p className="text-sm text-slate-500">No performance metrics visible.</p>
+              )}
+            </LiveOpsSection>
+          );
+        case "call_activity":
+          return (
+            <LiveOpsSection title="Current Call Activity" subtitle="Latest interactions today">
+              <LiveCallActivityPanel
+                feed={liveFeed}
+                totalToday={metricNumber(liveMetrics.calls_today) ?? 0}
+                paused={paused}
+                onPauseChange={setPaused}
+                hideHeader
+              />
+            </LiveOpsSection>
+          );
+        default:
+          return null;
+      }
+    },
+    [
+      agentSectionKeys,
+      agentsPresence,
+      handleMetricReorder,
+      hoursBreakdown,
+      hourlyVolume,
+      inboundSectionKeys,
+      liveFeed,
+      liveMetrics.calls_today,
+      paused,
+      performanceSectionKeys,
+      queueStatuses,
+      teamQueueBreakdown,
+      renderMetric,
+    ]
+  );
 
   return (
     <div className="space-y-5" aria-label="Live operations dashboard">
@@ -390,130 +571,10 @@ export default function LiveOperationsPage() {
         ) : null}
       </div>
 
-      {showAgentsSection ? (
-        <LiveOpsSection title="Agents Right Now" subtitle="Live agent pool and presence">
-          <div className="grid gap-4 xl:grid-cols-2">
-            {agentSectionKeys.length > 0 ? (
-              <LiveMetricGrid
-                orderedKeys={agentSectionKeys}
-                onReorder={handleMetricReorder}
-                renderTile={renderMetric}
-              />
-            ) : (
-              <p className="text-sm text-slate-500">No agent metrics visible. Use Visibility to enable tiles.</p>
-            )}
-            <AgentPresenceTable agents={agentsPresence} />
-          </div>
-        </LiveOpsSection>
-      ) : null}
-
-      {showInboundSection ? (
-        <LiveOpsSection title="Inbound Right Now" subtitle="Current inbound demand and queue breakdown">
-        {inboundSectionKeys.length > 0 ? (
-          <LiveMetricGrid
-            orderedKeys={inboundSectionKeys}
-            onReorder={handleMetricReorder}
-            renderTile={renderMetric}
-          />
-        ) : null}
-        <div className="mt-4 grid gap-4 lg:grid-cols-2">
-          <LiveStreamMetricChart
-            metricKey="queued_now"
-            title="Queue depth"
-            subtitle="Live — last 2 minutes"
-            paused={paused}
-          />
-          <LiveStreamMetricChart
-            metricKey="calls_active"
-            title="Active calls"
-            subtitle="Live — last 2 minutes"
-            stroke="var(--chart-line-secondary)"
-            paused={paused}
-          />
-        </div>
-        <div className="mt-4 grid gap-4 lg:grid-cols-3">
-          <div className="lg:col-span-2">
-            <TeamQueueStackedChart data={teamQueueBreakdown} />
-          </div>
-          <GlassCard glassSize="sm" className="p-3 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Queue status</p>
-            {queueStatuses.length === 0 ? (
-              <p className="mt-4 text-center text-sm text-slate-500">Waiting for queue snapshot…</p>
-            ) : (
-              <ul className="mt-3 max-h-56 space-y-2 overflow-y-auto text-sm">
-                {queueStatuses.map((q) => (
-                  <li
-                    key={q.queue_id}
-                    className="rounded-lg border border-slate-100 px-3 py-2 dark:border-slate-800"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium">{q.queue_name}</span>
-                      <span
-                        className={cn(
-                          "text-xs font-semibold",
-                          q.sla_pct >= 80 ? "text-good" : q.sla_pct >= 70 ? "text-warn" : "text-critical"
-                        )}
-                      >
-                        {q.sla_pct}% SLA
-                      </span>
-                    </div>
-                    <dl className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                      <div>
-                        <dt>Waiting</dt>
-                        <dd className="font-medium text-slate-800 dark:text-slate-200">{q.waiting}</dd>
-                      </div>
-                      <div>
-                        <dt>Longest</dt>
-                        <dd>{q.longest_wait_seconds}s</dd>
-                      </div>
-                      <div>
-                        <dt>On call</dt>
-                        <dd>{q.agents_on_call}</dd>
-                      </div>
-                    </dl>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </GlassCard>
-        </div>
-        </LiveOpsSection>
-      ) : null}
-
-      {showInboundSection ? (
-        <div className="grid gap-4 lg:grid-cols-3">
-          <div className="lg:col-span-2">
-            <HourlyVolumeChart data={hourlyVolume} />
-          </div>
-          <HoursBreakdownPanel data={hoursBreakdown ?? DEFAULT_HOURS_BREAKDOWN} />
-        </div>
-      ) : null}
-
-      <div className="grid gap-4 xl:grid-cols-2 xl:items-start">
-        {showPerformanceSection ? (
-          <LiveOpsSection title="Performance Today" subtitle="Abandonment, speed, and service level">
-          {performanceSectionKeys.length > 0 ? (
-            <LiveMetricGrid
-              orderedKeys={performanceSectionKeys}
-              onReorder={handleMetricReorder}
-              renderTile={renderMetric}
-            />
-          ) : (
-            <p className="text-sm text-slate-500">No performance metrics visible.</p>
-          )}
-          </LiveOpsSection>
-        ) : null}
-        {showCallActivitySection ? (
-          <LiveOpsSection title="Current Call Activity" subtitle="Latest interactions today">
-            <LiveCallActivityPanel
-              feed={liveFeed}
-              totalToday={metricNumber(liveMetrics.calls_today) ?? 0}
-              paused={paused}
-              onPauseChange={setPaused}
-              hideHeader
-            />
-          </LiveOpsSection>
-        ) : null}
+      <div className="space-y-5">
+        {orderedVisibleSections.map((sectionId) => (
+          <div key={sectionId}>{renderLiveOpsSection(sectionId)}</div>
+        ))}
       </div>
 
       <Modal
@@ -527,15 +588,17 @@ export default function LiveOperationsPage() {
           <LiveOpsVisibilityPanel
             visibility={visibility}
             sectionVisibility={sectionVisibility}
+            sectionOrder={sectionOrder}
             onToggleMetric={toggleVisibility}
             onToggleSection={toggleSectionVisibility}
+            onMoveSection={handleMoveSection}
             onSelectAll={selectAllVisibility}
             onUnselectAll={unselectAllVisibility}
             metricDefinitions={METRIC_DEFINITIONS}
           />
         ) : (
           <MetricThresholdPanel
-            definitions={METRIC_DEFINITIONS}
+            definitions={REALTIME_THRESHOLD_METRIC_DEFINITIONS}
             config={thresholdConfig}
             onChange={setStoredThresholds}
           />

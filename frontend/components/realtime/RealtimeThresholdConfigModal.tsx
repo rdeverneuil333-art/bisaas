@@ -2,7 +2,7 @@
 
 import { MetricThresholdPanel } from "@/components/realtime/MetricThresholdPanel";
 import { Modal } from "@/components/ui/Modal";
-import { REALTIME_METRIC_DEFINITIONS } from "@/lib/realtimeMetricDefinitions";
+import { REALTIME_THRESHOLD_METRIC_DEFINITIONS } from "@/lib/realtimeMetricDefinitions";
 import type { MetricThresholdConfig } from "@/lib/realtimeMetricAlerts";
 
 type Props = {
@@ -23,7 +23,7 @@ export function RealtimeThresholdConfigModal({
   return (
     <Modal open={open} onClose={onClose} title={title} placement="drawer" size="md">
       <MetricThresholdPanel
-        definitions={REALTIME_METRIC_DEFINITIONS}
+        definitions={REALTIME_THRESHOLD_METRIC_DEFINITIONS}
         config={config}
         onChange={onChange}
       />

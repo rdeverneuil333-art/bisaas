@@ -25,4 +25,11 @@ export const REALTIME_METRIC_DEFINITIONS: RealtimeMetricDefinition[] = [
   { key: "agents_in_acw_approx", label: "Not Available", group: "Agents" },
 ];
 
+/** Metrics excluded from user-configurable threshold colours (e.g. SLA Achievement banner). */
+export const THRESHOLD_EXCLUDED_METRIC_KEYS = new Set(["sla_today"]);
+
+export const REALTIME_THRESHOLD_METRIC_DEFINITIONS = REALTIME_METRIC_DEFINITIONS.filter(
+  (metric) => !THRESHOLD_EXCLUDED_METRIC_KEYS.has(metric.key)
+);
+
 export const REALTIME_METRIC_KEYS = REALTIME_METRIC_DEFINITIONS.map((metric) => metric.key);
