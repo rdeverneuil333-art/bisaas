@@ -34,7 +34,7 @@ export function TeamQueueStackedChart({ data }: Props) {
   return (
     <GlassCard glassSize="sm" className="p-3 shadow-sm">
       <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-        Inbound by team — queued vs on call
+        Inbound by team — waiting vs on call
       </p>
       <div className="h-48 w-full">
         <ResponsiveContainer width="100%" height="100%">
@@ -51,7 +51,7 @@ export function TeamQueueStackedChart({ data }: Props) {
             <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} width={32} allowDecimals={false} />
             <Tooltip />
             <Legend wrapperStyle={{ fontSize: 11 }} />
-            <Bar dataKey="queued" stackId="team" fill="#f59e0b" name="Queued" />
+            <Bar dataKey="queued" stackId="team" fill="#f59e0b" name="Waiting" />
             <Bar dataKey="bridged" stackId="team" fill="#1a7ac1" name="On call" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>

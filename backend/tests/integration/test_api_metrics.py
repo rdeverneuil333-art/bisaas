@@ -31,11 +31,11 @@ async def test_metrics_summary_exact_values(client, seeded_tenant):
 
     assert float(kpis["total_interactions"]) == 5.0
     assert float(kpis["abandon_rate"]) == 20.0
-    assert float(kpis["avg_handle_time"]) == 250.0
+    assert float(kpis["avg_handle_time"]) == 225.0
     assert float(kpis["service_level"]) == 75.0
     assert float(kpis["csat_avg"]) == 4.5
     assert float(kpis["fcr_rate"]) == 50.0
-    assert float(kpis["avg_speed_of_answer"]) == 65.0
+    assert float(kpis["avg_speed_of_answer"]) == 16.25
     assert float(kpis["completed_count"]) == 4.0
     assert float(kpis["transfer_rate"]) == 0.0
     assert float(kpis["repeat_contact_rate"]) == 0.0

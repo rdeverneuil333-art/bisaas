@@ -842,6 +842,50 @@ def _metric_columns(*, hours: float = 1.0) -> Dict[str, Any]:
     chat = func.sum(case((Interaction.channel == "chat", 1), else_=0))
     email = func.sum(case((Interaction.channel == "email", 1), else_=0))
     sms = func.sum(case((Interaction.channel == "sms", 1), else_=0))
+    completed_handle = case(
+        (
+            and_(
+                Interaction.abandoned.is_(False),
+                Interaction.ended_at.isnot(None),
+                handle_seconds > 0,
+            ),
+            handle_seconds,
+        ),
+        else_=None,
+    )
+    completed_talk = case(
+        (
+            and_(Interaction.abandoned.is_(False), Interaction.talk_time_seconds > 0),
+            Interaction.talk_time_seconds,
+        ),
+        else_=None,
+    )
+    queue_time_completed = case(
+        (
+            and_(Interaction.abandoned.is_(False), Interaction.queue_time_seconds.isnot(None)),
+            Interaction.queue_time_seconds,
+        ),
+        else_=None,
+    )
+    speed_of_answer = case(
+        (
+            and_(Interaction.answered_at.isnot(None), Interaction.queue_time_seconds.isnot(None)),
+            Interaction.queue_time_seconds,
+        ),
+        else_=None,
+    )
+    outbound_completed_handle = case(
+        (
+            and_(
+                Interaction.direction == "outbound",
+                Interaction.abandoned.is_(False),
+                Interaction.ended_at.isnot(None),
+                handle_seconds > 0,
+            ),
+            handle_seconds,
+        ),
+        else_=None,
+    )
 
     return {
         "total_interactions": count_all.label("total_interactions"),
@@ -857,15 +901,19 @@ def _metric_columns(*, hours: float = 1.0) -> Dict[str, Any]:
         "unanswered_count": unanswered.label("unanswered_count"),
         "repeat_contact_count": repeat.label("repeat_contact_count"),
         "repeat_contact_rate": (repeat * 100.0 / func.nullif(count_all, 0)).label("repeat_contact_rate"),
-        "avg_handle_time": func.avg(handle_seconds).label("avg_handle_time"),
-        "avg_talk_time": func.avg(Interaction.talk_time_seconds).label("avg_talk_time"),
-        "avg_hold_time": func.avg(Interaction.hold_time_seconds).label("avg_hold_time"),
-        "avg_wrap_time": func.avg(Interaction.wrap_time_seconds).label("avg_wrap_time"),
-        "avg_queue_time": func.avg(Interaction.queue_time_seconds).label("avg_queue_time"),
-        "avg_speed_of_answer": func.avg(Interaction.queue_time_seconds).label("avg_speed_of_answer"),
+        "avg_handle_time": func.avg(completed_handle).label("avg_handle_time"),
+        "avg_talk_time": func.avg(completed_talk).label("avg_talk_time"),
+        "avg_hold_time": func.avg(
+            case((Interaction.hold_time_seconds > 0, Interaction.hold_time_seconds), else_=None)
+        ).label("avg_hold_time"),
+        "avg_wrap_time": func.avg(
+            case((Interaction.wrap_time_seconds > 0, Interaction.wrap_time_seconds), else_=None)
+        ).label("avg_wrap_time"),
+        "avg_queue_time": func.avg(queue_time_completed).label("avg_queue_time"),
+        "avg_speed_of_answer": func.avg(speed_of_answer).label("avg_speed_of_answer"),
         "avg_ring_time": func.avg(Interaction.ring_time_seconds).label("avg_ring_time"),
         "longest_wait_time": func.max(Interaction.queue_time_seconds).label("longest_wait_time"),
-        "calls_offered": count_all.label("calls_offered"),
+        "calls_offered": inbound.label("calls_offered"),
         "calls_answered": answered.label("calls_answered"),
         "answer_rate": (answered * 100.0 / func.nullif(count_all, 0)).label("answer_rate"),
         "sla_met_count": sla_met.label("sla_met_count"),
@@ -899,7 +947,7 @@ def _metric_columns(*, hours: float = 1.0) -> Dict[str, Any]:
         "outbound_voicemail_rate": (outbound_vm * 100.0 / func.nullif(outbound, 0)).label("outbound_voicemail_rate"),
         "outbound_no_answer_rate": (outbound_no_answer * 100.0 / func.nullif(outbound, 0)).label("outbound_no_answer_rate"),
         "dials_per_hour": (outbound / hours).label("dials_per_hour"),
-        "avg_outbound_handle_time": func.avg(handle_seconds).label("avg_outbound_handle_time"),
+        "avg_outbound_handle_time": func.avg(outbound_completed_handle).label("avg_outbound_handle_time"),
     }
 
 

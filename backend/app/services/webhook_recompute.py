@@ -16,6 +16,24 @@ from app.services.metrics_engine import MetricFilters, MetricsEngine
 from app.services.realtime_service import RealtimeService
 
 
+def _waiting_in_queue_sql() -> Any:
+    """Open inbound-style wait: not ended, not abandoned, not yet answered."""
+    return and_(
+        Interaction.ended_at.is_(None),
+        Interaction.abandoned.is_(False),
+        Interaction.answered_at.is_(None),
+    )
+
+
+def _on_call_sql() -> Any:
+    """Open and connected to an agent (answered but not ended)."""
+    return and_(
+        Interaction.ended_at.is_(None),
+        Interaction.abandoned.is_(False),
+        Interaction.answered_at.isnot(None),
+    )
+
+
 def _feed_row_from_interaction(row: Interaction) -> Dict[str, Any]:
     in_progress = row.ended_at is None and not row.abandoned
     duration = row.duration_seconds or 0
@@ -86,36 +104,6 @@ async def _tenant_day_bounds(
     return local_start.astimezone(timezone.utc), now
 
 
-async def _count_available_agents(
-    db: AsyncSession,
-    tenant_id: uuid.UUID,
-    *,
-    agent_cap: int | None = None,
-) -> int:
-    agents_in_interaction_stmt = (
-        select(func.count(func.distinct(Interaction.agent_id)))
-        .select_from(Interaction)
-        .where(
-            Interaction.tenant_id == tenant_id,
-            Interaction.started_at >= func.now() - text("interval '2 minutes'"),
-            Interaction.ended_at.is_(None),
-            Interaction.abandoned.is_(False),
-        )
-    )
-    agents_in_interaction = int((await db.execute(agents_in_interaction_stmt)).scalar_one() or 0)
-
-    total_active_stmt = (
-        select(func.count())
-        .select_from(Agent)
-        .where(Agent.tenant_id == tenant_id, Agent.is_active.is_(True))
-    )
-    total_active = int((await db.execute(total_active_stmt)).scalar_one() or 0)
-    if agent_cap is not None:
-        total_active = min(total_active, agent_cap)
-
-    return max(0, total_active - agents_in_interaction)
-
-
 async def _load_tenant_realtime_settings(session: AsyncSession, tenant_id: uuid.UUID) -> dict[str, int | float]:
     tenant = await session.get(Tenant, tenant_id)
     raw = (tenant.settings or {}) if tenant else {}
@@ -146,8 +134,7 @@ async def _build_agents_presence(
         .where(
             Interaction.tenant_id == tenant_id,
             Interaction.started_at >= func.now() - text("interval '5 minutes'"),
-            Interaction.ended_at.is_(None),
-            Interaction.abandoned.is_(False),
+            _on_call_sql(),
             Interaction.agent_id.isnot(None),
         )
         .distinct()
@@ -201,18 +188,23 @@ async def _build_agents_presence(
     return presence
 
 
+def _agent_status_counts(presence: List[Dict[str, Any]]) -> Dict[str, int]:
+    counts = {"available": 0, "on_call": 0, "acw": 0}
+    for row in presence:
+        status = row.get("status")
+        if status in counts:
+            counts[status] += 1
+    return counts
+
+
 async def _build_team_queue_breakdown(
     session: AsyncSession,
     tenant_id: uuid.UUID,
     date_from: datetime,
     date_to: datetime,
 ) -> List[Dict[str, Any]]:
-    queued_cond = and_(Interaction.ended_at.is_(None), Interaction.abandoned.is_(False))
-    bridged_cond = and_(
-        Interaction.ended_at.is_(None),
-        Interaction.abandoned.is_(False),
-        Interaction.answered_at.isnot(None),
-    )
+    queued_cond = _waiting_in_queue_sql()
+    bridged_cond = _on_call_sql()
     team_expr = func.coalesce(Interaction.team_name, "Unassigned")
     stmt = (
         select(
@@ -430,10 +422,7 @@ async def _build_live_snapshot(
             func.max(Interaction.queue_name).label("queue_name"),
             func.sum(
                 case(
-                    (
-                        and_(Interaction.ended_at.is_(None), Interaction.abandoned.is_(False)),
-                        1,
-                    ),
+                    (_waiting_in_queue_sql(), 1),
                     else_=0,
                 )
             ).label("waiting"),
@@ -509,7 +498,14 @@ async def _build_live_snapshot(
     except Exception:
         agent_cap = None
 
-    agents_available = await _count_available_agents(session, tenant_id, agent_cap=agent_cap)
+    agents_presence = await _build_agents_presence(
+        session, tenant_id, agent_cap=agent_cap
+    )
+    agent_status_counts = _agent_status_counts(agents_presence)
+    agents_enabled = len(agents_presence)
+    agents_available = agent_status_counts["available"]
+    agents_occupied_approx = agent_status_counts["on_call"]
+    agents_in_acw_approx = agent_status_counts["acw"]
 
     rt_settings = await _load_tenant_realtime_settings(session, tenant_id)
     short_abandon_threshold = int(rt_settings["short_abandon_threshold"])
@@ -524,10 +520,12 @@ async def _build_live_snapshot(
 
     short_abandon_cond = and_(
         Interaction.abandoned.is_(True),
+        Interaction.queue_time_seconds.isnot(None),
         Interaction.queue_time_seconds <= short_abandon_threshold,
     )
     true_abandon_cond = and_(
         Interaction.abandoned.is_(True),
+        Interaction.queue_time_seconds.isnot(None),
         Interaction.queue_time_seconds > short_abandon_threshold,
     )
     sla_answered_cond = and_(
@@ -536,7 +534,7 @@ async def _build_live_snapshot(
     )
 
     agg_stmt = select(
-        func.count().label("calls_offered"),
+        func.sum(case((Interaction.direction == "inbound", 1), else_=0)).label("calls_offered"),
         func.sum(case((Interaction.answered_at.isnot(None), 1), else_=0)).label("calls_answered"),
         func.sum(case((short_abandon_cond, 1), else_=0)).label("short_abandoned"),
         func.sum(case((true_abandon_cond, 1), else_=0)).label("true_abandoned"),
@@ -575,39 +573,6 @@ async def _build_live_snapshot(
     max_abandon_raw = agg["max_abandon_wait"]
     max_abandon_wait: int | None = int(max_abandon_raw) if max_abandon_raw is not None and true_abandoned > 0 else None
 
-    agents_occupied_stmt = (
-        select(func.count(func.distinct(Interaction.agent_id)))
-        .select_from(Interaction)
-        .where(
-            Interaction.tenant_id == tenant_id,
-            Interaction.started_at >= func.now() - text("interval '5 minutes'"),
-            Interaction.ended_at.is_(None),
-            Interaction.abandoned.is_(False),
-        )
-    )
-    agents_occupied_approx = int((await session.execute(agents_occupied_stmt)).scalar_one() or 0)
-
-    total_wrap_secs = (
-        func.coalesce(Interaction.duration_seconds, 0) + func.coalesce(Interaction.wrap_time_seconds, 0)
-    )
-    if dialect == "postgresql":
-        acw_window_end = Interaction.started_at + func.make_interval(0, 0, 0, 0, 0, 0, total_wrap_secs)
-    else:
-        acw_window_end = Interaction.ended_at
-
-    agents_in_acw_stmt = (
-        select(func.count(func.distinct(Interaction.agent_id)))
-        .select_from(Interaction)
-        .where(
-            Interaction.tenant_id == tenant_id,
-            Interaction.ended_at.isnot(None),
-            Interaction.ended_at >= func.now() - text("interval '3 minutes'"),
-            Interaction.wrap_time_seconds > 0,
-            acw_window_end >= func.now() - text("interval '1 minute'"),
-        )
-    )
-    agents_in_acw_approx = int((await session.execute(agents_in_acw_stmt)).scalar_one() or 0)
-
     tenant_row = await session.get(Tenant, tenant_id)
     tz_name = tenant_row.timezone if tenant_row and tenant_row.timezone else "UTC"
     tenant_settings = (tenant_row.settings or {}) if tenant_row else {}
@@ -616,9 +581,6 @@ async def _build_live_snapshot(
 
     queued_now = sum(int(q["waiting"]) for q in queues)
 
-    agents_presence = await _build_agents_presence(
-        session, tenant_id, agent_cap=agent_cap
-    )
     team_queue_breakdown = await _build_team_queue_breakdown(
         session, tenant_id, date_from, date_to
     )
@@ -659,7 +621,7 @@ async def _build_live_snapshot(
             "realtime_sla_percent": realtime_sla_percent,
             "short_abandon_threshold": short_abandon_threshold,
             "queued_now": float(queued_now),
-            "agents_enabled": float(len(agents_presence)),
+            "agents_enabled": float(agents_enabled),
         },
         "queues": queues,
         "feed": feed,

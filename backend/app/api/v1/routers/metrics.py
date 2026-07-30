@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import require_roles, get_current_user
 from app.db.session import get_redis, get_session
-from app.services.metrics_engine import MetricsEngine, MetricFilters
+from app.services.metrics_engine import MetricsEngine, MetricFilters, interaction_handle_seconds
 from app.services.realtime_service import RealtimeService
 from app.services.bu_access_service import BUAccessService
 
@@ -317,6 +317,11 @@ async def handle_time_distribution(
     )
     engine = MetricsEngine(session)
     result = await engine.compute("handle_time_distribution", user.tenant_id, filters, user=user)
+    if isinstance(result, dict) and "buckets" in result and "values" in result:
+        return [
+            {"label": label, "value": value}
+            for label, value in zip(result["buckets"], result["values"])
+        ]
     if isinstance(result, dict):
         return [{"label": k, "value": v} for k, v in result.items()]
     return []
@@ -346,7 +351,7 @@ async def heatmap(
         "aht": "aht_heatmap",
         "abandon_rate": "abandon_heatmap",
     }[metric]
-    result = await engine.compute(metric_key, user.tenant_id, filters)
+    result = await engine.compute(metric_key, user.tenant_id, filters, user=user)
     matrix = result["values"]
     day_of_week = result["day_of_week"]
     hour_of_day = result["hour_of_day"]
@@ -375,13 +380,26 @@ async def agents_metrics(
     bu = BUAccessService()
     connector_uuid_filter = [uuid.UUID(c) for c in connector_ids] if connector_ids else None
 
+    handle_seconds = interaction_handle_seconds()
+    completed_handle = case(
+        (
+            and_(
+                Interaction.abandoned.is_(False),
+                Interaction.ended_at.isnot(None),
+                handle_seconds > 0,
+            ),
+            handle_seconds,
+        ),
+        else_=None,
+    )
+
     stmt = (
         select(
             Interaction.agent_id.label("agent_id"),
             func.max(Interaction.agent_name).label("agent_name"),
             func.max(Interaction.team_name).label("team_name"),
             func.count().label("total_interactions"),
-            func.avg(Interaction.duration_seconds).label("avg_handle_time"),
+            func.avg(completed_handle).label("avg_handle_time"),
             func.avg(Interaction.queue_time_seconds).label("avg_queue_time"),
             (
                 func.sum(case((Interaction.fcr.is_(True), 1), else_=0)) * 100.0 / func.nullif(func.count(), 0)
@@ -453,6 +471,7 @@ async def queues_metrics(
     )
 
     answered_count = func.sum(case((Interaction.answered_at.isnot(None), 1), else_=0))
+    inbound_offered = func.sum(case((Interaction.direction == "inbound", 1), else_=0))
     sla_met = func.sum(
         case(
             (
@@ -467,12 +486,25 @@ async def queues_metrics(
         )
     )
 
+    handle_seconds = interaction_handle_seconds()
+    completed_handle = case(
+        (
+            and_(
+                Interaction.abandoned.is_(False),
+                Interaction.ended_at.isnot(None),
+                handle_seconds > 0,
+            ),
+            handle_seconds,
+        ),
+        else_=None,
+    )
+
     stmt = (
         select(
             Interaction.queue_id.label("queue_id"),
             func.max(Interaction.queue_name).label("queue_name"),
             func.max(Queue.channel).label("channel"),
-            func.count().label("calls_offered"),
+            inbound_offered.label("calls_offered"),
             answered_count.label("calls_answered"),
             func.sum(case((Interaction.abandoned.is_(True), 1), else_=0)).label("calls_abandoned"),
             (
@@ -481,7 +513,7 @@ async def queues_metrics(
             func.avg(Interaction.queue_time_seconds).label("avg_speed_of_answer"),
             (sla_met * 100.0 / func.nullif(answered_count, 0)).label("service_level"),
             func.max(Queue.sla_target_seconds).label("sla_target_seconds"),
-            func.avg(Interaction.duration_seconds).label("avg_handle_time"),
+            func.avg(completed_handle).label("avg_handle_time"),
             (func.count() / hours).label("throughput_per_hour"),
         )
         .select_from(Interaction)

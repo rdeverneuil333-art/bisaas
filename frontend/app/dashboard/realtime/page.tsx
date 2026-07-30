@@ -316,17 +316,27 @@ export default function LiveOperationsPage() {
       case "calls_answered":
         return tile(key, "Calls Answered", metricNumber(liveMetrics.calls_answered));
       case "calls_active":
-        return tile(key, "Active", metricNumber(liveMetrics.calls_active));
+        return tile(key, "Active Calls", metricNumber(liveMetrics.calls_active));
       case "queued_now":
-        return tile(key, "Queued", metricNumber(liveMetrics.queued_now));
+        return tile(key, "Waiting", metricNumber(liveMetrics.queued_now));
       case "calls_today":
         return tile(key, "All Today", metricNumber(liveMetrics.calls_today));
       case "true_abandon_rate":
-        return tile(key, "True Abandon Rate", trueAbandonRate, "percent");
+        return tile(key, "True Abandon Rate", trueAbandonRate, "percent", {
+          subtitle: "Live: excludes short abandons from denominator",
+        });
       case "true_abandoned":
         return tile(key, "True Abandoned", metricNumber(liveMetrics.true_abandoned));
       case "short_abandoned":
         return tile(key, "Short Abandoned", metricNumber(liveMetrics.short_abandoned));
+      case "abandon_rate_today":
+        return tile(
+          key,
+          "Abandon Rate (Historical)",
+          metricNumber(liveMetrics.abandon_rate_today),
+          "percent",
+          { subtitle: "All abandons / total interactions (engine)" }
+        );
       case "max_abandon_wait":
         return tile(
           key,
@@ -350,15 +360,19 @@ export default function LiveOperationsPage() {
           "seconds"
         );
       case "service_level_realtime":
-        return tile(key, "Service Level", serviceLevel, "percent", {
-          subtitle: `Target: ${slaTargetPercent}% in ${slaTargetSeconds}s`,
+        return tile(key, "Service Level (Live)", serviceLevel, "percent", {
+          subtitle: `Tenant target: ${slaTargetPercent}% in ${slaTargetSeconds}s · excludes short abandons`,
+        });
+      case "sla_today":
+        return tile(key, "SLA Today (Historical)", metricNumber(liveMetrics.sla_today), "percent", {
+          subtitle: "Per-queue targets · answered calls only",
         });
       case "agents_enabled":
         return tile(key, "Enabled", metricNumber(liveMetrics.agents_enabled));
       case "agents_available":
         return tile(key, "Available", metricNumber(liveMetrics.agents_available));
       case "agents_occupied_approx":
-        return tile(key, "Active", metricNumber(liveMetrics.agents_occupied_approx), "count", {
+        return tile(key, "On Call", metricNumber(liveMetrics.agents_occupied_approx), "count", {
           tooltip: AGENT_TOOLTIP,
         });
       case "agents_in_acw_approx":
@@ -417,7 +431,7 @@ export default function LiveOperationsPage() {
               <div className="mt-4 grid gap-4 lg:grid-cols-2">
                 <LiveStreamMetricChart
                   metricKey="queued_now"
-                  title="Queue depth"
+                  title="Waiting"
                   subtitle="Live — last 2 minutes"
                   paused={paused}
                 />

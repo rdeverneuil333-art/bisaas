@@ -227,8 +227,9 @@ async def test_metrics_engine_key_metrics(session):
     filters = MetricFilters(date_from=base, date_to=datetime(2026, 3, 24, tzinfo=timezone.utc))
 
     assert await engine.compute("total_interactions", tenant_id, filters) == 5.0
+    assert await engine.compute("calls_offered", tenant_id, filters) == 5.0
     assert await engine.compute("abandon_rate", tenant_id, filters) == 20.0
-    assert await engine.compute("avg_handle_time", tenant_id, filters) == 250.0
+    assert await engine.compute("avg_handle_time", tenant_id, filters) == 225.0
     assert await engine.compute("service_level", tenant_id, filters) == 75.0
     assert await engine.compute("fcr_rate", tenant_id, filters) == 50.0
     assert await engine.compute("nps_score", tenant_id, filters) == 0.0
@@ -252,4 +253,8 @@ async def test_metrics_engine_key_metrics(session):
     assert await engine.compute("unique_agent_count", tenant_id, filters) == 1.0
     channel_dist = await engine.compute("channel_distribution", tenant_id, filters)
     assert any(item["label"] == "Voice" for item in channel_dist)
+
+    handle_dist = await engine.compute("handle_time_distribution", tenant_id, filters)
+    assert handle_dist["buckets"] == ["<2m", "2-5m", "5-10m", "10-20m", ">20m"]
+    assert sum(handle_dist["values"]) == 4
 

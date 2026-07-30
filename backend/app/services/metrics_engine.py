@@ -30,6 +30,16 @@ class MetricFilters:
 
 JsonDict = Dict[str, Any]
 
+
+def interaction_handle_seconds():
+    """Talk + hold + wrap — canonical handle time for AHT metrics."""
+    return (
+        func.coalesce(Interaction.talk_time_seconds, 0)
+        + func.coalesce(Interaction.hold_time_seconds, 0)
+        + func.coalesce(Interaction.wrap_time_seconds, 0)
+    )
+
+
 _TIME_TREND_INTERVALS = frozenset({"hour", "day", "week", "30min"})
 _SERIES_GROUP_BYS = frozenset({"queue", "agent", "channel", "team"})
 _LIST_PAYLOAD_METRICS = frozenset(
@@ -673,11 +683,7 @@ class MetricsEngine:
 
         # Time metrics — AHT = talk + hold + wrap on completed (ended) interactions only
         if metric_name == "avg_handle_time":
-            handle_seconds = (
-                func.coalesce(Interaction.talk_time_seconds, 0)
-                + func.coalesce(Interaction.hold_time_seconds, 0)
-                + func.coalesce(Interaction.wrap_time_seconds, 0)
-            )
+            handle_seconds = interaction_handle_seconds()
             stmt = select(func.avg(handle_seconds.cast(Float))).where(
                 *completed_preds,
                 handle_seconds > 0,
@@ -747,16 +753,17 @@ class MetricsEngine:
             return float(value or 0.0)
 
         if metric_name == "handle_time_distribution":
-            # AHT is duration_seconds.
+            handle_seconds = interaction_handle_seconds()
             bucket = case(
-                (Interaction.duration_seconds < 120, literal("<2m")),
-                (Interaction.duration_seconds < 300, literal("2-5m")),
-                (Interaction.duration_seconds < 600, literal("5-10m")),
-                (Interaction.duration_seconds < 1200, literal("10-20m")),
+                (handle_seconds < 120, literal("<2m")),
+                (handle_seconds < 300, literal("2-5m")),
+                (handle_seconds < 600, literal("5-10m")),
+                (handle_seconds < 1200, literal("10-20m")),
                 else_=literal(">20m"),
             )
             stmt = select(bucket.label("bucket"), func.count(literal(1)).label("value")).where(
-                *preds, Interaction.abandoned.is_(False), Interaction.duration_seconds.is_not(None)
+                *completed_preds,
+                handle_seconds > 0,
             ).group_by(bucket)
             stmt = await self._apply_bu(stmt, user, Interaction)
             rows = (await self.session.execute(stmt)).all()
@@ -765,7 +772,12 @@ class MetricsEngine:
 
         # Queue / SLA metrics
         if metric_name == "calls_offered":
-            return float(total_interactions)
+            stmt = select(func.count(literal(1))).select_from(Interaction).where(
+                *preds, Interaction.direction == "inbound"
+            )
+            if user is not None:
+                stmt = await self._bu.apply_bu_filter(stmt, user, Interaction, self.session)
+            return float(await self._scalar(stmt))
 
         if metric_name == "calls_answered":
             return float(answered_count)
@@ -1034,9 +1046,10 @@ class MetricsEngine:
                 }
 
             if metric_name == "aht_trend":
+                handle_seconds = interaction_handle_seconds()
                 stmt = (
-                    select(bucket.label("bucket"), func.avg(Interaction.duration_seconds.cast(Float)).label("value"))
-                    .where(*preds, Interaction.abandoned.is_(False), Interaction.duration_seconds.is_not(None))
+                    select(bucket.label("bucket"), func.avg(handle_seconds.cast(Float)).label("value"))
+                    .where(*completed_preds, handle_seconds > 0)
                     .group_by(bucket)
                     .order_by(bucket)
                 )
@@ -1314,9 +1327,10 @@ class MetricsEngine:
                 return {"day_of_week": list(range(7)), "hour_of_day": list(range(24)), "values": matrix}
 
             if metric_name == "aht_heatmap":
+                handle_seconds = interaction_handle_seconds()
                 stmt = (
-                    select(dow_col.label("dow"), hour_col.label("hour"), func.avg(Interaction.duration_seconds.cast(Float)).label("value"))
-                    .where(*preds, Interaction.abandoned.is_(False), Interaction.duration_seconds.is_not(None))
+                    select(dow_col.label("dow"), hour_col.label("hour"), func.avg(handle_seconds.cast(Float)).label("value"))
+                    .where(*completed_preds, handle_seconds > 0)
                     .group_by(dow_col, hour_col)
                 )
                 stmt = await self._apply_bu(stmt, user, Interaction)

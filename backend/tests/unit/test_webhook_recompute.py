@@ -7,7 +7,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.services.webhook_recompute import build_new_interaction_event_payload, recompute_tenant_live
+from app.services.webhook_recompute import (
+    _agent_status_counts,
+    _build_team_queue_breakdown,
+    build_new_interaction_event_payload,
+    recompute_tenant_live,
+)
 
 
 def test_build_new_interaction_event_payload():
@@ -26,6 +31,21 @@ def test_build_new_interaction_event_payload():
     assert payload["queue_name"] == "Support"
     assert payload["channel"] == "voice"
     assert payload["started_at"] == "2026-03-23T10:00:00+00:00"
+
+
+def test_agent_status_counts_are_mutually_exclusive():
+    presence = [
+        {"status": "available"},
+        {"status": "available"},
+        {"status": "on_call"},
+        {"status": "on_call"},
+        {"status": "on_call"},
+        {"status": "acw"},
+        {"status": "acw"},
+    ]
+    counts = _agent_status_counts(presence)
+    assert counts == {"available": 2, "on_call": 3, "acw": 2}
+    assert sum(counts.values()) == len(presence)
 
 
 @pytest.mark.anyio
@@ -79,3 +99,78 @@ async def test_recompute_tenant_live_publishes_new_interaction():
     assert "kpi_update" in event_types
     assert "new_interaction" in event_types
     assert ("new_interaction", new_interaction) in published
+
+
+@pytest.mark.anyio
+async def test_team_queue_breakdown_splits_waiting_and_on_call(session):
+    from datetime import timedelta
+
+    from app.db.models import Connector, Interaction, Tenant
+
+    tenant_id = uuid.uuid4()
+    connector_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    date_from = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    date_to = date_from + timedelta(days=1)
+
+    session.add(
+        Tenant(
+            tenant_id=tenant_id,
+            name="Tenant",
+            slug="tenant",
+            plan_tier="starter",
+            is_active=True,
+            settings={},
+        )
+    )
+    session.add(
+        Connector(
+            connector_id=connector_id,
+            tenant_id=tenant_id,
+            platform="aircall",
+            display_name="Aircall",
+            credentials={},
+            is_active=True,
+            settings={},
+        )
+    )
+    session.add_all(
+        [
+            Interaction(
+                tenant_id=tenant_id,
+                connector_id=connector_id,
+                external_id="wait-1",
+                platform="aircall",
+                direction="inbound",
+                channel="voice",
+                team_name="Team A",
+                started_at=now,
+                ended_at=None,
+                answered_at=None,
+                abandoned=False,
+                duration_seconds=0,
+                raw_payload={},
+            ),
+            Interaction(
+                tenant_id=tenant_id,
+                connector_id=connector_id,
+                external_id="call-1",
+                platform="aircall",
+                direction="inbound",
+                channel="voice",
+                team_name="Team A",
+                started_at=now,
+                ended_at=None,
+                answered_at=now - timedelta(seconds=30),
+                abandoned=False,
+                duration_seconds=0,
+                raw_payload={},
+            ),
+        ]
+    )
+    await session.commit()
+
+    rows = await _build_team_queue_breakdown(session, tenant_id, date_from, date_to)
+    team_a = next(row for row in rows if row["team_name"] == "Team A")
+    assert team_a["queued"] == 1
+    assert team_a["bridged"] == 1
