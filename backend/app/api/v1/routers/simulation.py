@@ -17,6 +17,14 @@ from app.tenancy.dependencies import tenant_required
 router = APIRouter(tags=["Simulation"])
 
 
+async def require_simulation_enabled() -> None:
+    if not get_settings().simulation_allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Simulation is disabled in this environment.",
+        )
+
+
 class SimulationStartRequest(BaseModel):
     speed_multiplier: float = 1.0
     abandon_rate_override: Optional[float] = None
@@ -72,7 +80,7 @@ async def _build_config(body: SimulationStartRequest, tenant: TenantContext) -> 
     )
 
 
-@router.post("/start")
+@router.post("/start", dependencies=[Depends(require_simulation_enabled)])
 async def start_simulation(
     body: SimulationStartRequest,
     _admin: UserModel = Depends(require_roles("admin")),
@@ -83,7 +91,7 @@ async def start_simulation(
     return {"started": True, "config": _request_to_config_dict(config)}
 
 
-@router.post("/restart")
+@router.post("/restart", dependencies=[Depends(require_simulation_enabled)])
 async def restart_simulation(
     body: SimulationStartRequest,
     _admin: UserModel = Depends(require_roles("admin")),
@@ -98,7 +106,7 @@ async def restart_simulation(
     }
 
 
-@router.post("/stop")
+@router.post("/stop", dependencies=[Depends(require_simulation_enabled)])
 async def stop_simulation(
     _admin: UserModel = Depends(require_roles("admin")),
     tenant: TenantContext = Depends(tenant_required),
@@ -107,7 +115,7 @@ async def stop_simulation(
     return {"stopped": True}
 
 
-@router.post("/pause")
+@router.post("/pause", dependencies=[Depends(require_simulation_enabled)])
 async def pause_simulation(
     _admin: UserModel = Depends(require_roles("admin")),
     tenant: TenantContext = Depends(tenant_required),
@@ -120,7 +128,7 @@ async def pause_simulation(
     return {"paused": True}
 
 
-@router.post("/resume")
+@router.post("/resume", dependencies=[Depends(require_simulation_enabled)])
 async def resume_simulation(
     _admin: UserModel = Depends(require_roles("admin")),
     tenant: TenantContext = Depends(tenant_required),
@@ -133,7 +141,7 @@ async def resume_simulation(
     return {"paused": False}
 
 
-@router.get("/status")
+@router.get("/status", dependencies=[Depends(require_simulation_enabled)])
 async def simulation_status(
     _admin: UserModel = Depends(require_roles("admin")),
     tenant: TenantContext = Depends(tenant_required),
@@ -143,7 +151,7 @@ async def simulation_status(
     return result
 
 
-@router.post("/event")
+@router.post("/event", dependencies=[Depends(require_simulation_enabled)])
 async def inject_simulation_event(
     body: SimulationEventRequest,
     _admin: UserModel = Depends(require_roles("admin")),

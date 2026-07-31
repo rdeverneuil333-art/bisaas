@@ -47,6 +47,24 @@ def _realtime_service_level_percent(
     return min(round(met / eligible * 100.0, 1), 100.0)
 
 
+def _effective_sla_seconds(fallback_seconds: int) -> Any:
+    """Per-queue SLA seconds with tenant default when queue config is missing."""
+    return func.coalesce(Queue.sla_target_seconds, fallback_seconds)
+
+
+def _effective_short_abandon_seconds(fallback_seconds: int) -> Any:
+    """Per-queue short-abandon threshold with tenant default when queue config is missing."""
+    return func.coalesce(Queue.short_abandon_seconds, fallback_seconds)
+
+
+def _queue_join() -> Any:
+    return and_(
+        Queue.tenant_id == Interaction.tenant_id,
+        Queue.connector_id == Interaction.connector_id,
+        Queue.external_id == Interaction.queue_id,
+    )
+
+
 def _feed_row_from_interaction(row: Interaction) -> Dict[str, Any]:
     in_progress = row.ended_at is None and not row.abandoned
     duration = row.duration_seconds or 0
@@ -325,24 +343,25 @@ async def _build_sla_bands(
     tenant_id: uuid.UUID,
     date_from: datetime,
     date_to: datetime,
-    sla_seconds: int,
+    fallback_sla_seconds: int,
     sla_percent: float,
     calls_offered: int,
     short_abandoned: int,
 ) -> Dict[str, Any]:
-    borderline_cap = sla_seconds + max(10, int(sla_seconds * 0.5))
+    sla_sec = _effective_sla_seconds(fallback_sla_seconds)
+    borderline_cap = sla_sec + func.greatest(10, sla_sec / 2)
     inbound = Interaction.direction == "inbound"
     met_cond = and_(
         inbound,
         Interaction.answered_at.isnot(None),
         Interaction.queue_time_seconds.isnot(None),
-        Interaction.queue_time_seconds <= sla_seconds,
+        Interaction.queue_time_seconds <= sla_sec,
     )
     borderline_cond = and_(
         inbound,
         Interaction.answered_at.isnot(None),
         Interaction.queue_time_seconds.isnot(None),
-        Interaction.queue_time_seconds > sla_seconds,
+        Interaction.queue_time_seconds > sla_sec,
         Interaction.queue_time_seconds <= borderline_cap,
     )
     missed_cond = and_(
@@ -362,7 +381,10 @@ async def _build_sla_bands(
                 func.sum(case((met_cond, 1), else_=0)).label("met"),
                 func.sum(case((borderline_cond, 1), else_=0)).label("borderline"),
                 func.sum(case((missed_cond, 1), else_=0)).label("missed"),
-            ).where(*base)
+            )
+            .select_from(Interaction)
+            .outerjoin(Queue, _queue_join())
+            .where(*base)
         )
     ).mappings().one()
 
@@ -379,9 +401,10 @@ async def _build_sla_bands(
         "met": band(met),
         "borderline": band(borderline),
         "missed": band(missed),
-        "target_seconds": sla_seconds,
+        "target_seconds": fallback_sla_seconds,
         "target_percent": sla_percent,
-        "borderline_cap_seconds": borderline_cap,
+        "borderline_cap_seconds": fallback_sla_seconds + max(10, int(fallback_sla_seconds * 0.5)),
+        "per_queue_targets": True,
     }
 
 
@@ -411,11 +434,12 @@ async def _build_live_snapshot(
     )
     active_now = float((await session.execute(active_stmt)).scalar_one() or 0)
 
-    queue_join = and_(
-        Queue.tenant_id == Interaction.tenant_id,
-        Queue.connector_id == Interaction.connector_id,
-        Queue.external_id == Interaction.queue_id,
-    )
+    rt_settings = await _load_tenant_realtime_settings(session, tenant_id)
+    short_abandon_threshold = int(rt_settings["short_abandon_threshold"])
+    realtime_sla_seconds = int(rt_settings["realtime_sla_seconds"])
+    realtime_sla_percent = float(rt_settings["realtime_sla_percent"])
+
+    queue_join = _queue_join()
 
     dialect = session.bind.dialect.name
     if dialect == "sqlite":
@@ -440,6 +464,9 @@ async def _build_live_snapshot(
         select(
             Interaction.queue_id.label("queue_id"),
             func.max(Interaction.queue_name).label("queue_name"),
+            func.max(Queue.sla_target_seconds).label("sla_target_seconds"),
+            func.max(Queue.sla_target_percent).label("sla_target_percent"),
+            func.max(Queue.short_abandon_seconds).label("short_abandon_seconds"),
             func.sum(
                 case(
                     (_waiting_in_queue_sql(), 1),
@@ -454,7 +481,7 @@ async def _build_live_snapshot(
                             and_(
                                 Interaction.answered_at.isnot(None),
                                 Interaction.queue_time_seconds.isnot(None),
-                                Interaction.queue_time_seconds <= Queue.sla_target_seconds,
+                                Interaction.queue_time_seconds <= _effective_sla_seconds(realtime_sla_seconds),
                             ),
                             1,
                         ),
@@ -491,6 +518,9 @@ async def _build_live_snapshot(
                 "waiting": int(q["waiting"] or 0),
                 "longest_wait": int(q["longest_wait"] or 0),
                 "sla_pct": round(float(q["sla_pct"] or 0), 1),
+                "sla_target_seconds": int(q["sla_target_seconds"] or realtime_sla_seconds),
+                "sla_target_percent": float(q["sla_target_percent"] or realtime_sla_percent),
+                "short_abandon_seconds": int(q["short_abandon_seconds"] or short_abandon_threshold),
                 "agents_on_call": int(q["agents_on_call"] or 0),
             }
         )
@@ -527,50 +557,52 @@ async def _build_live_snapshot(
     agents_occupied_approx = agent_status_counts["on_call"]
     agents_in_acw_approx = agent_status_counts["acw"]
 
-    rt_settings = await _load_tenant_realtime_settings(session, tenant_id)
-    short_abandon_threshold = int(rt_settings["short_abandon_threshold"])
-    realtime_sla_seconds = int(rt_settings["realtime_sla_seconds"])
-    realtime_sla_percent = float(rt_settings["realtime_sla_percent"])
-
     today_filters = (
         Interaction.tenant_id == tenant_id,
         Interaction.started_at >= date_from,
         Interaction.started_at < date_to,
     )
 
+    short_abandon_sec = _effective_short_abandon_seconds(short_abandon_threshold)
     short_abandon_cond = and_(
         Interaction.direction == "inbound",
         Interaction.abandoned.is_(True),
         Interaction.queue_time_seconds.isnot(None),
-        Interaction.queue_time_seconds <= short_abandon_threshold,
+        Interaction.queue_time_seconds <= short_abandon_sec,
     )
     true_abandon_cond = and_(
         Interaction.direction == "inbound",
         Interaction.abandoned.is_(True),
         Interaction.queue_time_seconds.isnot(None),
-        Interaction.queue_time_seconds > short_abandon_threshold,
+        Interaction.queue_time_seconds > short_abandon_sec,
     )
+    sla_sec = _effective_sla_seconds(realtime_sla_seconds)
     sla_answered_cond = and_(
         Interaction.direction == "inbound",
         Interaction.answered_at.isnot(None),
         Interaction.queue_time_seconds.isnot(None),
-        Interaction.queue_time_seconds <= realtime_sla_seconds,
+        Interaction.queue_time_seconds <= sla_sec,
     )
 
-    agg_stmt = select(
-        func.sum(case((Interaction.direction == "inbound", 1), else_=0)).label("calls_offered"),
-        func.sum(case((Interaction.answered_at.isnot(None), 1), else_=0)).label("calls_answered"),
-        func.sum(case((short_abandon_cond, 1), else_=0)).label("short_abandoned"),
-        func.sum(case((true_abandon_cond, 1), else_=0)).label("true_abandoned"),
-        func.avg(
-            case(
-                (Interaction.answered_at.isnot(None), Interaction.queue_time_seconds),
-                else_=None,
-            )
-        ).label("avg_speed_of_answer"),
-        func.max(case((true_abandon_cond, Interaction.queue_time_seconds), else_=None)).label("max_abandon_wait"),
-        func.sum(case((sla_answered_cond, 1), else_=0)).label("sla_calls_answered"),
-    ).where(*today_filters)
+    agg_stmt = (
+        select(
+            func.sum(case((Interaction.direction == "inbound", 1), else_=0)).label("calls_offered"),
+            func.sum(case((Interaction.answered_at.isnot(None), 1), else_=0)).label("calls_answered"),
+            func.sum(case((short_abandon_cond, 1), else_=0)).label("short_abandoned"),
+            func.sum(case((true_abandon_cond, 1), else_=0)).label("true_abandoned"),
+            func.avg(
+                case(
+                    (Interaction.answered_at.isnot(None), Interaction.queue_time_seconds),
+                    else_=None,
+                )
+            ).label("avg_speed_of_answer"),
+            func.max(case((true_abandon_cond, Interaction.queue_time_seconds), else_=None)).label("max_abandon_wait"),
+            func.sum(case((sla_answered_cond, 1), else_=0)).label("sla_calls_answered"),
+        )
+        .select_from(Interaction)
+        .outerjoin(Queue, queue_join)
+        .where(*today_filters)
+    )
     agg = (await session.execute(agg_stmt)).mappings().one()
 
     calls_offered = int(agg["calls_offered"] or 0)

@@ -74,10 +74,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         );
         setQueues(
           (queuesRes.data.items ?? []).map(
-            (q: { queue_id: string; name?: string; channel: string }) => ({
+            (q: {
+              queue_id: string;
+              name?: string;
+              channel: string;
+              sla_target_seconds?: number;
+              sla_target_percent?: number;
+              short_abandon_seconds?: number;
+            }) => ({
               queue_id: q.queue_id,
               name: q.name,
               channel: q.channel,
+              sla_target_seconds: q.sla_target_seconds,
+              sla_target_percent: q.sla_target_percent,
+              short_abandon_seconds: q.short_abandon_seconds,
             })
           )
         );

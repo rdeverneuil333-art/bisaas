@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS queues (
   channel VARCHAR NOT NULL,
   sla_target_seconds INT NOT NULL DEFAULT 20,
   sla_target_percent FLOAT NOT NULL DEFAULT 80.0,
+  short_abandon_seconds INT NOT NULL DEFAULT 10,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, external_id, connector_id),

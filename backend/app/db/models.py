@@ -288,6 +288,7 @@ class Queue(Base):
     channel: Mapped[str] = mapped_column(String, nullable=False)
     sla_target_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
     sla_target_percent: Mapped[float] = mapped_column(Float, nullable=False, default=80.0)
+    short_abandon_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()

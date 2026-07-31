@@ -46,9 +46,6 @@ USER_SUP_ID = uuid.UUID("00000000-0000-0000-0002-000000000002")
 USER_ANALYST_ID = uuid.UUID("00000000-0000-0000-0002-000000000003")
 USER_VIEWER_ID = uuid.UUID("00000000-0000-0000-0002-000000000004")
 
-DEMO_PASSWORD = "CCPulse123!"
-HASHED_PASSWORD = PasswordHasher().hash(DEMO_PASSWORD)
-
 AGENTS_DATA = [
     ("agent-001", "Sarah Johnson", "Inbound Sales", BU_JHB_ID),
     ("agent-002", "Michael Peters", "Inbound Sales", BU_JHB_ID),
@@ -265,7 +262,13 @@ def seed_connector(session: Session) -> None:
     _insert_ignore(session, Connector, rows, ["connector_id"])
 
 
-def seed_users(session: Session) -> list[dict[str, str]]:
+def _resolve_demo_seed_password() -> tuple[str, str]:
+    settings = get_settings()
+    password = settings.resolve_demo_seed_password()
+    return password, PasswordHasher().hash(password)
+
+
+def seed_users(session: Session, demo_password: str, hashed_password: str) -> list[dict[str, str]]:
     login_rows: list[dict[str, str]] = []
 
     staff_users = [
@@ -281,7 +284,7 @@ def seed_users(session: Session) -> list[dict[str, str]]:
                 "user_id": user_id,
                 "tenant_id": TENANT_ID,
                 "email": email,
-                "hashed_password": HASHED_PASSWORD,
+                "hashed_password": hashed_password,
                 "full_name": full_name,
                 "role": role,
                 "agent_id": None,
@@ -289,7 +292,7 @@ def seed_users(session: Session) -> list[dict[str, str]]:
                 "is_active": True,
             }
         )
-        login_rows.append({"email": email, "password": DEMO_PASSWORD, "role": role})
+        login_rows.append({"email": email, "password": demo_password, "role": role})
 
     for i, (ext_id, name, _team, _bu) in enumerate(AGENTS_DATA, start=1):
         first, last = name.split(" ", 1)
@@ -300,7 +303,7 @@ def seed_users(session: Session) -> list[dict[str, str]]:
                 "user_id": user_id,
                 "tenant_id": TENANT_ID,
                 "email": email,
-                "hashed_password": HASHED_PASSWORD,
+                "hashed_password": hashed_password,
                 "full_name": name,
                 "role": "agent",
                 "agent_id": ext_id,
@@ -308,7 +311,7 @@ def seed_users(session: Session) -> list[dict[str, str]]:
                 "is_active": True,
             }
         )
-        login_rows.append({"email": email, "password": DEMO_PASSWORD, "role": "agent"})
+        login_rows.append({"email": email, "password": demo_password, "role": "agent"})
 
     _insert_ignore(session, User, rows, ["email"])
     return login_rows
@@ -576,6 +579,8 @@ def seed_interactions(session: Session) -> int:
 
 def main() -> None:
     random.seed(42)
+    settings = get_settings()
+    demo_password, hashed_password = _resolve_demo_seed_password()
     engine = create_engine(_sync_database_url(), future=True)
     SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     session = SessionLocal()
@@ -586,7 +591,7 @@ def main() -> None:
         seed_tenant(session)
         seed_business_units(session)
         seed_connector(session)
-        login_rows = seed_users(session)
+        login_rows = seed_users(session, demo_password, hashed_password)
         seed_dispositions(session)
         seed_campaign(session)
         seed_agents(session)
@@ -600,12 +605,15 @@ def main() -> None:
         print("=" * 72)
         print(f"Total interactions inserted this run: {interactions_inserted}")
         print()
-        print("Login credentials (all passwords: CCPulse123!):")
-        print("-" * 72)
-        print(f"{'Email':<40} {'Password':<16} {'Role'}")
-        print("-" * 72)
-        for row in login_rows:
-            print(f"{row['email']:<40} {row['password']:<16} {row['role']}")
+        if settings.is_production:
+            print("Login credentials were seeded. Passwords are not printed in production.")
+        else:
+            print(f"Login credentials (all passwords: {demo_password}):")
+            print("-" * 72)
+            print(f"{'Email':<40} {'Password':<16} {'Role'}")
+            print("-" * 72)
+            for row in login_rows:
+                print(f"{row['email']:<40} {row['password']:<16} {row['role']}")
         print()
         print("Data summary:")
         print(f"  Tenant:        CCPulse Demo Contact Centre (slug=demo)")

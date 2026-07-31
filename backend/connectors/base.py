@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from app.db.models import Agent, Disposition, Interaction, MetricsCache, Queue
+from app.db.models import Agent, Disposition, Interaction, MetricsCache, Queue, Tenant
 
 
 def _to_datetime(value: Any) -> Optional[dt.datetime]:
@@ -229,17 +229,70 @@ class BaseConnector(abc.ABC):
         await db.execute(stmt)
 
     async def _upsert_queue(self, db: AsyncSession, queue: dict[str, Any]) -> None:
-        data = queue
+        data = dict(queue)
+        tenant_id = data["tenant_id"]
+        external_id = data["external_id"]
+        connector_id = data["connector_id"]
+
+        existing = (
+            await db.execute(
+                select(Queue).where(
+                    Queue.tenant_id == tenant_id,
+                    Queue.external_id == external_id,
+                    Queue.connector_id == connector_id,
+                )
+            )
+        ).scalar_one_or_none()
+
+        if existing is not None:
+            await db.execute(
+                update(Queue)
+                .where(
+                    Queue.tenant_id == tenant_id,
+                    Queue.external_id == external_id,
+                    Queue.connector_id == connector_id,
+                )
+                .values(
+                    queue_id=data.get("queue_id", existing.queue_id),
+                    name=data.get("name", existing.name),
+                    channel=data.get("channel", existing.channel),
+                    bu_id=data.get("bu_id", existing.bu_id),
+                )
+            )
+            return
+
+        defaults = await self._tenant_sla_defaults(db, tenant_id)
+        insert_data = {
+            "tenant_id": tenant_id,
+            "connector_id": connector_id,
+            "external_id": external_id,
+            "queue_id": data.get("queue_id", external_id),
+            "name": data.get("name"),
+            "channel": data.get("channel", "voice"),
+            "bu_id": data.get("bu_id"),
+            "sla_target_seconds": defaults["sla_target_seconds"],
+            "sla_target_percent": defaults["sla_target_percent"],
+            "short_abandon_seconds": defaults["short_abandon_seconds"],
+        }
+
         dialect = db.bind.dialect.name
         if dialect == "postgresql":
-            ins = pg_insert(Queue).values(**data)
+            ins = pg_insert(Queue).values(**insert_data)
         else:
-            ins = sqlite_insert(Queue).values(**data)
-        stmt = ins.on_conflict_do_update(
+            ins = sqlite_insert(Queue).values(**insert_data)
+        stmt = ins.on_conflict_do_nothing(
             index_elements=["tenant_id", "external_id", "connector_id"],
-            set_=data,
         )
         await db.execute(stmt)
+
+    async def _tenant_sla_defaults(self, db: AsyncSession, tenant_id: uuid.UUID) -> dict[str, int | float]:
+        tenant = await db.get(Tenant, tenant_id)
+        raw = (tenant.settings or {}) if tenant else {}
+        return {
+            "sla_target_seconds": int(raw.get("realtime_sla_seconds") or 20),
+            "sla_target_percent": float(raw.get("realtime_sla_percent") or 80.0),
+            "short_abandon_seconds": int(raw.get("short_abandon_seconds") or 10),
+        }
 
     def _normalise_queue(self, raw: Dict[str, Any]) -> Dict[str, Any]:
         # Queue normalization: subclasses can override if field mapping differs.

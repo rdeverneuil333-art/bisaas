@@ -10,6 +10,7 @@ import {
   type RealtimeSlaSettings,
 } from "@/components/realtime/RealtimeSlaSettingsForm";
 import { Card } from "@/components/ui/Card";
+import { QueueSlaTargetsTable } from "@/components/admin/QueueSlaTargetsTable";
 
 const TIMEZONE_OPTIONS = [
   "UTC",
@@ -113,7 +114,7 @@ export default function AdminSettingsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-2xl space-y-8">
+    <div className="mx-auto max-w-3xl space-y-8">
       <h1 className="text-2xl font-bold">Platform Settings</h1>
 
       <Card>
@@ -151,13 +152,29 @@ export default function AdminSettingsPage() {
       <Card>
         <h2 className="text-lg font-semibold">Real-Time Service Level Settings</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Configure SLA targets used on the Live Operations dashboard.
+          Tenant defaults for new queues, achievement banner percent target, and short-abandon exclusion.
+          Centre-wide live SLA uses each queue&apos;s target below (Formula A blended service level).
         </p>
         <div className="mt-4">
           <RealtimeSlaSettingsForm
             initial={slaInitial}
             saving={savingSla}
             onSave={saveRealtimeSla}
+          />
+        </div>
+      </Card>
+
+      <Card>
+        <h2 className="text-lg font-semibold">Queue SLA Targets</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Set answer-time target, achievement percent, and short-abandon threshold per inbound queue.
+          Overrides are preserved when connectors sync. New queues inherit tenant defaults above.
+        </p>
+        <div className="mt-4">
+          <QueueSlaTargetsTable
+            defaultSlaSeconds={slaInitial.realtime_sla_seconds}
+            defaultSlaPercent={slaInitial.realtime_sla_percent}
+            defaultShortAbandon={slaInitial.short_abandon_seconds}
           />
         </div>
       </Card>

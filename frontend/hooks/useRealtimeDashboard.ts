@@ -37,6 +37,10 @@ function mapQueueRow(q: Record<string, unknown>): QueueLiveStatus {
     waiting: Number(q.waiting ?? 0),
     longest_wait_seconds: Number(q.longest_wait ?? q.longest_wait_seconds ?? 0),
     sla_pct: Number(q.sla_pct ?? 0),
+    sla_target_seconds: q.sla_target_seconds != null ? Number(q.sla_target_seconds) : undefined,
+    sla_target_percent: q.sla_target_percent != null ? Number(q.sla_target_percent) : undefined,
+    short_abandon_seconds:
+      q.short_abandon_seconds != null ? Number(q.short_abandon_seconds) : undefined,
     agents_on_call: Number(q.agents_on_call ?? 0),
   };
 }

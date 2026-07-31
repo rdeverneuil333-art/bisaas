@@ -20,6 +20,7 @@ import { apiClient } from "@/services/apiClient";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Card } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { isSimulationEnabled } from "@/lib/featureFlags";
 
 type SimulationConfig = {
   speed_multiplier?: number;
@@ -137,6 +138,19 @@ function buildStartPayload(
 }
 
 export default function SimulationAdminPage() {
+  if (!isSimulationEnabled()) {
+    return (
+      <EmptyState
+        title="Simulation unavailable"
+        description="The simulation engine is disabled in this environment."
+      />
+    );
+  }
+
+  return <SimulationAdminContent />;
+}
+
+function SimulationAdminContent() {
   const qc = useQueryClient();
 
   const [speedMultiplier, setSpeedMultiplier] = useState(1.0);

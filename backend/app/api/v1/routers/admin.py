@@ -50,6 +50,12 @@ class AssignBURequest(BaseModel):
     bu_id: Optional[str] = None
 
 
+class QueueSlaUpdateRequest(BaseModel):
+    sla_target_seconds: int = Field(ge=1, le=3600)
+    sla_target_percent: float = Field(ge=1.0, le=100.0)
+    short_abandon_seconds: int = Field(ge=1, le=60)
+
+
 class TenantMfaRequest(BaseModel):
     mfa_required: bool
 
@@ -285,6 +291,48 @@ async def assign_queue_business_unit(
     )
     await session.commit()
     return {"status": "ok"}
+
+
+@router.put("/queues/{queue_external_id}/sla")
+async def update_queue_sla(
+    queue_external_id: str,
+    body: QueueSlaUpdateRequest,
+    admin: UserModel = Depends(require_roles("admin")),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    result = await session.execute(
+        select(Queue).where(
+            Queue.tenant_id == admin.tenant_id,
+            Queue.external_id == queue_external_id,
+        )
+    )
+    rows = list(result.scalars().all())
+    if not rows:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Queue not found")
+
+    await session.execute(
+        update(Queue)
+        .where(Queue.tenant_id == admin.tenant_id, Queue.external_id == queue_external_id)
+        .values(
+            sla_target_seconds=body.sla_target_seconds,
+            sla_target_percent=body.sla_target_percent,
+            short_abandon_seconds=body.short_abandon_seconds,
+        )
+    )
+    await session.commit()
+
+    from app.services.webhook_recompute import recompute_tenant_live
+
+    await recompute_tenant_live(admin.tenant_id)
+
+    return {
+        "status": "ok",
+        "queue_external_id": queue_external_id,
+        "sla_target_seconds": body.sla_target_seconds,
+        "sla_target_percent": body.sla_target_percent,
+        "short_abandon_seconds": body.short_abandon_seconds,
+        "updated": len(rows),
+    }
 
 
 @router.post("/users/invite")

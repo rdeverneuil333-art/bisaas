@@ -14,7 +14,7 @@ import { ConfigureThresholdsButton } from "@/components/realtime/ConfigureThresh
 import { RealtimeThresholdProvider, useRealtimeThresholds } from "@/components/realtime/RealtimeThresholdProvider";
 import { DashboardWidgetCard } from "@/components/dashboards/DashboardWidget";
 import { cn, formatInTenantTimezone } from "@/lib/utils";
-import { decodeJwtExp, isTokenValid } from "@/lib/dashboardUtils";
+import { isTokenValid } from "@/lib/dashboardUtils";
 import type { DashboardRefreshResponse } from "@/types/dashboards";
 
 const WS_STATUS: Record<string, { dot: string; label: string }> = {

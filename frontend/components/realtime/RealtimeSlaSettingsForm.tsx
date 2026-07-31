@@ -65,10 +65,10 @@ export function RealtimeSlaSettingsForm({
 
       <div>
         <label htmlFor="sla-seconds" className="text-sm font-medium">
-          SLA Time Target (seconds)
+          Default SLA Time Target (seconds)
         </label>
         <p className="text-xs text-slate-500">
-          Calls answered within this many seconds count toward SLA
+          Applied to new queues; each queue can override in Queue SLA Targets
         </p>
         <input
           id="sla-seconds"

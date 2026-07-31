@@ -467,7 +467,10 @@ export default function LiveOperationsPage() {
                     </p>
                   ) : (
                     <ul className="mt-3 max-h-56 space-y-2 overflow-y-auto text-sm">
-                      {queueStatuses.map((q) => (
+                      {queueStatuses.map((q) => {
+                        const queueTargetPercent =
+                          q.sla_target_percent ?? slaTargetPercent;
+                        return (
                         <li
                           key={q.queue_id}
                           className="rounded-lg border border-slate-100 px-3 py-2 dark:border-slate-800"
@@ -477,9 +480,9 @@ export default function LiveOperationsPage() {
                             <span
                               className={cn(
                                 "text-xs font-semibold",
-                                q.sla_pct >= 80
+                                q.sla_pct >= queueTargetPercent
                                   ? "text-good"
-                                  : q.sla_pct >= 70
+                                  : q.sla_pct >= queueTargetPercent - 10
                                     ? "text-warn"
                                     : "text-critical"
                               )}
@@ -495,8 +498,18 @@ export default function LiveOperationsPage() {
                               </dd>
                             </div>
                             <div>
+                              <dt>Target</dt>
+                              <dd>
+                                {q.sla_target_seconds ?? slaTargetSeconds}s / {queueTargetPercent}%
+                              </dd>
+                            </div>
+                            <div>
                               <dt>Longest</dt>
                               <dd>{q.longest_wait_seconds}s</dd>
+                            </div>
+                            <div>
+                              <dt>Short abandon</dt>
+                              <dd>{q.short_abandon_seconds ?? shortAbandonThreshold}s</dd>
                             </div>
                             <div>
                               <dt>On call</dt>
@@ -504,7 +517,8 @@ export default function LiveOperationsPage() {
                             </div>
                           </dl>
                         </li>
-                      ))}
+                        );
+                      })}
                     </ul>
                   )}
                 </GlassCard>

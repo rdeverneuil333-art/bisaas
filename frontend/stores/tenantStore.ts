@@ -12,7 +12,14 @@ export type ConnectorInfo = {
   last_sync_at?: string;
 };
 export type AgentInfo = { agent_id: string; name?: string; team_name?: string };
-export type QueueInfo = { queue_id: string; name?: string; channel: string };
+export type QueueInfo = {
+  queue_id: string;
+  name?: string;
+  channel: string;
+  sla_target_seconds?: number;
+  sla_target_percent?: number;
+  short_abandon_seconds?: number;
+};
 
 type TenantState = {
   tenant: TenantInfo | null;

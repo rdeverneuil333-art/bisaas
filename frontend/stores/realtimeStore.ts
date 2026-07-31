@@ -57,6 +57,9 @@ export type QueueLiveStatus = {
   waiting: number;
   longest_wait_seconds: number;
   sla_pct: number;
+  sla_target_seconds?: number;
+  sla_target_percent?: number;
+  short_abandon_seconds?: number;
   agents_on_call: number;
 };
 

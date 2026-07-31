@@ -6,6 +6,8 @@ from typing import List, Optional
 from pydantic import AnyUrl, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+DEFAULT_DEMO_SEED_PASSWORD = "CCPulse123!"
+
 
 class Settings(BaseSettings):
     # Allow local dev via a `.env` file (docker-compose will still inject env vars).
@@ -33,6 +35,16 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = Field("", description="Comma-separated list of allowed origins")
 
     ENVIRONMENT: str = Field("development", description="development|production")
+
+    SIMULATION_ENABLED: bool = Field(
+        False,
+        description="Allow the simulation engine. Off by default in production; set true to override.",
+    )
+
+    DEMO_SEED_PASSWORD: Optional[str] = Field(
+        None,
+        description="Password for demo seed users (required in production when running seed.py).",
+    )
 
     FRONTEND_URL: str = Field(
         "http://localhost:3000",
@@ -66,6 +78,30 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return (self.ENVIRONMENT or "").lower() == "production"
+
+    @property
+    def simulation_allowed(self) -> bool:
+        if self.SIMULATION_ENABLED:
+            return True
+        return not self.is_production
+
+    def resolve_demo_seed_password(self) -> str:
+        password = (self.DEMO_SEED_PASSWORD or DEFAULT_DEMO_SEED_PASSWORD).strip()
+
+        if self.is_production:
+            if not self.DEMO_SEED_PASSWORD:
+                raise SystemExit(
+                    "Refusing to seed in production without DEMO_SEED_PASSWORD set."
+                )
+            if password == DEFAULT_DEMO_SEED_PASSWORD:
+                raise SystemExit(
+                    "Refusing to seed in production with the default demo password."
+                )
+
+        if len(password) < 12:
+            raise SystemExit("DEMO_SEED_PASSWORD must be at least 12 characters.")
+
+        return password
 
 
 @lru_cache(maxsize=1)

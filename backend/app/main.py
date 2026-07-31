@@ -18,7 +18,6 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from app.api.v1.router import api_v1_router
-from app.db.migrate import run_migrations
 from app.core.config import get_settings
 from app.core.version import get_app_version
 from app.core.health import check_db, check_redis
@@ -134,11 +133,6 @@ def create_app() -> FastAPI:
 app = create_app()
 
 scheduler = AsyncIOScheduler()
-
-
-@app.on_event("startup")
-async def apply_migrations():
-    run_migrations()
 
 
 @app.on_event("startup")

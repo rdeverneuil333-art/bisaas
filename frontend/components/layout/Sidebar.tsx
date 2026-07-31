@@ -37,6 +37,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useTenantStore } from "@/stores/tenantStore";
 import { useUiStore } from "@/stores/uiStore";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
+import { isSimulationEnabled } from "@/lib/featureFlags";
 
 const OVERVIEW_LINK = { href: "/dashboard", label: "Overview", icon: LayoutDashboard };
 
@@ -71,7 +72,10 @@ const ADMIN_LINKS = [
   { href: "/admin/dispositions", label: "Disposition Codes", icon: Tag },
   { href: "/admin/users", label: "Users", icon: UserCog },
   { href: "/admin/business-units", label: "Business Units", icon: Building2 },
-  { href: "/admin/simulation", label: "Simulation", icon: Activity },
+  { href: "/admin/settings", label: "Platform Settings", icon: Settings },
+  ...(isSimulationEnabled()
+    ? [{ href: "/admin/simulation", label: "Simulation", icon: Activity }]
+    : []),
 ];
 
 type NavItem = {

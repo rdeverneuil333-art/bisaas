@@ -2,6 +2,9 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
+ARG NEXT_PUBLIC_SIMULATION_ENABLED=true
+ENV NEXT_PUBLIC_SIMULATION_ENABLED=$NEXT_PUBLIC_SIMULATION_ENABLED
+
 RUN apk add --no-cache libc6-compat
 
 COPY frontend/package.json frontend/package-lock.json /app/

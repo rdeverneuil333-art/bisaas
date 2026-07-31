@@ -16,8 +16,10 @@ jobs:
           python-version: "3.11"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Run backend tests
-        run: pytest backend/tests/integration/test_api_reports.py backend/tests/integration/test_api_auth.py -q
+      - name: Run backend integration tests
+        env:
+          PYTHONPATH: backend
+        run: pytest backend/tests/integration/ -q
 
   frontend:
     runs-on: ubuntu-latest

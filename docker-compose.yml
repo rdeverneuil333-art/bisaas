@@ -33,12 +33,15 @@ services:
     environment:
       # Ensures FastAPI picks up config even if pydantic-settings changes defaults.
       ENVIRONMENT: ${ENVIRONMENT:-development}
+      SIMULATION_ENABLED: ${SIMULATION_ENABLED:-false}
     restart: unless-stopped
 
   frontend:
     build:
       context: .
       dockerfile: Dockerfile.frontend
+      args:
+        NEXT_PUBLIC_SIMULATION_ENABLED: ${NEXT_PUBLIC_SIMULATION_ENABLED:-true}
     depends_on:
       - backend
     ports:

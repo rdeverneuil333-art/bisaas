@@ -32,6 +32,7 @@ async def list_queues(
                 "channel": q.channel,
                 "sla_target_seconds": q.sla_target_seconds,
                 "sla_target_percent": q.sla_target_percent,
+                "short_abandon_seconds": q.short_abandon_seconds,
             }
             for q in rows
         ]
