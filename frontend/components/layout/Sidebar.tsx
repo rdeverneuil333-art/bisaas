@@ -309,9 +309,9 @@ export function Sidebar() {
             onToggle={() => setDashboardsExpanded((prev) => !prev)}
           >
             {DASHBOARD_LINKS.map((item) => (
-              <NavLink key={item.href} {...item} collapsed={!sidebarOpen} onNavigate={closeMobileNav} />
+              <NavLink key={item.href} {...item} external collapsed={!sidebarOpen} onNavigate={closeMobileNav} />
             ))}
-            <NavLink {...WALLBOARD_LINK} collapsed={!sidebarOpen} onNavigate={closeMobileNav} />
+            <NavLink {...WALLBOARD_LINK} external collapsed={!sidebarOpen} onNavigate={closeMobileNav} />
           </CollapsibleNavSection>
         )}
 
