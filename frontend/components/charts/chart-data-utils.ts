@@ -78,20 +78,30 @@ export function parseChartDate(value: string): Date {
   return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
 }
 
+/** Collapse equivalent instants so multi-series pivots merge on one x bucket. */
+export function normalizeLineTimestampKey(timestamp: string): string {
+  return String(parseChartDate(timestamp).getTime());
+}
+
 export function pivotLineSeries(data: LinePoint[]) {
   const seriesKeys = [...new Set(data.map((d) => d.series ?? "value"))];
   const pivoted = data.reduce<Record<string, Record<string, number | string | Date>>>((acc, row) => {
-    const key = row.series ?? "value";
-    if (!acc[row.timestamp]) {
-      acc[row.timestamp] = { date: parseChartDate(row.timestamp) };
+    const series = row.series ?? "value";
+    const bucketKey = normalizeLineTimestampKey(row.timestamp);
+    if (!acc[bucketKey]) {
+      acc[bucketKey] = { date: parseChartDate(row.timestamp) };
     }
-    acc[row.timestamp][key] = row.value;
+    acc[bucketKey][series] = row.value;
     return acc;
   }, {});
 
+  const rows = Object.values(pivoted).sort(
+    (a, b) => (a.date as Date).getTime() - (b.date as Date).getTime()
+  );
+
   return {
     seriesKeys,
-    rows: Object.values(pivoted),
+    rows,
   };
 }
 
