@@ -10,6 +10,7 @@ import pytest
 from app.services.webhook_recompute import (
     _agent_status_counts,
     _build_team_queue_breakdown,
+    _realtime_service_level_percent,
     build_new_interaction_event_payload,
     recompute_tenant_live,
 )
@@ -46,6 +47,12 @@ def test_agent_status_counts_are_mutually_exclusive():
     counts = _agent_status_counts(presence)
     assert counts == {"available": 2, "on_call": 3, "acw": 2}
     assert sum(counts.values()) == len(presence)
+
+
+def test_realtime_service_level_percent_never_exceeds_100():
+    assert _realtime_service_level_percent(35, 30, 7) == 100.0
+    assert _realtime_service_level_percent(22, 30, 7) == 95.7
+    assert _realtime_service_level_percent(0, 0, 0) == 0.0
 
 
 @pytest.mark.anyio

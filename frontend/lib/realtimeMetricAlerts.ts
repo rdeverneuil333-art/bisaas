@@ -36,6 +36,7 @@ export const METRIC_ALERT_FORMATS: Record<string, MetricDisplayFormat> = {
   calls_active: "count",
   queued_now: "count",
   calls_today: "count",
+  calls_abandoned: "count",
   true_abandon_rate: "percent",
   true_abandoned: "count",
   short_abandoned: "count",
@@ -44,6 +45,7 @@ export const METRIC_ALERT_FORMATS: Record<string, MetricDisplayFormat> = {
   avg_handle_time_today: "duration",
   avg_speed_of_answer: "seconds",
   service_level_realtime: "percent",
+  answered_within_service_level: "count",
   agents_enabled: "count",
   agents_available: "count",
   agents_occupied_approx: "count",
@@ -54,6 +56,8 @@ export const METRIC_ALERT_FORMATS: Record<string, MetricDisplayFormat> = {
 export const THRESHOLD_KEY_ALIASES: Record<string, string[]> = {
   abandon_rate_today: ["true_abandon_rate"],
   true_abandon_rate: ["abandon_rate_today"],
+  calls_abandoned: ["true_abandoned"],
+  true_abandoned: ["calls_abandoned"],
 };
 
 export function createEmptyRule(): MetricThresholdRule {

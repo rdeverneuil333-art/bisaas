@@ -13,6 +13,7 @@ export type SnapshotKpis = {
   avg_speed_of_answer?: number;
   max_abandon_wait?: number | null;
   service_level_realtime?: number;
+  sla_calls_answered?: number;
   agents_occupied_approx?: number;
   agents_in_acw_approx?: number;
   realtime_sla_seconds?: number;
@@ -36,11 +37,13 @@ export function mapKpisToLiveMetrics(
     calls_answered: Number(kpis.calls_answered ?? 0),
     short_abandoned: Number(kpis.short_abandoned ?? 0),
     true_abandoned: Number(kpis.true_abandoned ?? 0),
+    calls_abandoned: Number(kpis.true_abandoned ?? 0),
     true_abandon_rate: Number(kpis.true_abandon_rate ?? 0),
     avg_speed_of_answer: Number(kpis.avg_speed_of_answer ?? 0),
     max_abandon_wait:
       kpis.max_abandon_wait == null ? null : Number(kpis.max_abandon_wait),
     service_level_realtime: Number(kpis.service_level_realtime ?? 0),
+    answered_within_service_level: Number(kpis.sla_calls_answered ?? 0),
     agents_occupied_approx: Number(kpis.agents_occupied_approx ?? 0),
     agents_in_acw_approx: Number(kpis.agents_in_acw_approx ?? 0),
     realtime_sla_seconds: Number(kpis.realtime_sla_seconds ?? 20),

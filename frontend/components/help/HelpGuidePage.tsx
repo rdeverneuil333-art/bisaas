@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { HelpGuideSectionView } from "@/components/help/HelpGuideSectionView";
+import { HelpSubnav } from "@/components/help/HelpSubnav";
 import {
   HELP_GUIDE_CHAPTERS,
   HELP_GUIDE_META,
@@ -102,6 +103,8 @@ export function HelpGuidePage() {
       </aside>
 
       <div className="min-w-0 flex-1 space-y-8">
+        <HelpSubnav />
+
         <Card>
           <SectionHeader
             title={HELP_GUIDE_META.title}
@@ -115,7 +118,8 @@ export function HelpGuidePage() {
           />
           <p className="mt-4 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
             This guide explains how to use CCPulse for historical analytics, custom reports, live operations,
-            dashboards, and administration. Screenshots illustrate key screens in the application.
+            dashboards, administration, and metrics reference. Use the Metrics Dictionary tab for the full
+            data dictionary. Screenshots illustrate key screens; download the PDF for an offline copy.
           </p>
         </Card>
 

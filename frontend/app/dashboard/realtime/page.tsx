@@ -321,6 +321,8 @@ export default function LiveOperationsPage() {
         return tile(key, "Waiting", metricNumber(liveMetrics.queued_now));
       case "calls_today":
         return tile(key, "All Today", metricNumber(liveMetrics.calls_today));
+      case "calls_abandoned":
+        return tile(key, "Calls Abandoned", metricNumber(liveMetrics.calls_abandoned));
       case "true_abandon_rate":
         return tile(key, "True Abandon Rate", trueAbandonRate, "percent", {
           subtitle: "Live: excludes short abandons from denominator",
@@ -363,6 +365,14 @@ export default function LiveOperationsPage() {
         return tile(key, "Service Level (Live)", serviceLevel, "percent", {
           subtitle: `Tenant target: ${slaTargetPercent}% in ${slaTargetSeconds}s · excludes short abandons`,
         });
+      case "answered_within_service_level":
+        return tile(
+          key,
+          "Answered Within Service Level",
+          metricNumber(liveMetrics.answered_within_service_level),
+          "count",
+          { subtitle: `Inbound answered within ${slaTargetSeconds}s` }
+        );
       case "sla_today":
         return tile(key, "SLA Today (Historical)", metricNumber(liveMetrics.sla_today), "percent", {
           subtitle: "Per-queue targets · answered calls only",

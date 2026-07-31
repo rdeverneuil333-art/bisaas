@@ -8,7 +8,9 @@ import {
   Activity,
   AlertTriangle,
   Loader2,
+  Pause,
   PhoneOff,
+  Play,
   RotateCcw,
   ThumbsDown,
   TrendingUp,
@@ -32,6 +34,7 @@ type SimulationConfig = {
 
 type SimulationStatus = {
   running: boolean;
+  paused?: boolean;
   config: SimulationConfig | null;
   interactions_generated: number;
   started_at: string | null;
@@ -147,6 +150,8 @@ export default function SimulationAdminPage() {
   const [starting, setStarting] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [pausing, setPausing] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const [injectingEvent, setInjectingEvent] = useState<string | null>(null);
   const [eventCountdowns, setEventCountdowns] = useState<Record<string, number>>({});
 
@@ -160,6 +165,7 @@ export default function SimulationAdminPage() {
   });
 
   const running = status?.running ?? false;
+  const paused = status?.paused ?? false;
   const config = status?.config;
   const maxAgents = Math.max(1, status?.total_agents ?? 50);
 
@@ -290,6 +296,32 @@ export default function SimulationAdminPage() {
     }
   }, [qc]);
 
+  const handlePause = useCallback(async () => {
+    setPausing(true);
+    try {
+      await apiClient.post("/simulation/pause");
+      toast.success("Simulation paused");
+      await qc.invalidateQueries({ queryKey: ["simulation-status"] });
+    } catch (error) {
+      toast.error(extractApiErrorMessage(error));
+    } finally {
+      setPausing(false);
+    }
+  }, [qc]);
+
+  const handleResume = useCallback(async () => {
+    setResuming(true);
+    try {
+      await apiClient.post("/simulation/resume");
+      toast.success("Simulation resumed");
+      await qc.invalidateQueries({ queryKey: ["simulation-status"] });
+    } catch (error) {
+      toast.error(extractApiErrorMessage(error));
+    } finally {
+      setResuming(false);
+    }
+  }, [qc]);
+
   const handleInjectEvent = useCallback(
     async (button: EventButton) => {
       setInjectingEvent(button.id);
@@ -339,11 +371,13 @@ export default function SimulationAdminPage() {
             <span
               className={
                 running
-                  ? "rounded-full bg-good/20 px-3 py-1 text-sm font-medium text-good"
+                  ? paused
+                    ? "rounded-full bg-warn/20 px-3 py-1 text-sm font-medium text-warn"
+                    : "rounded-full bg-good/20 px-3 py-1 text-sm font-medium text-good"
                   : "rounded-full bg-slate-200 px-3 py-1 text-sm font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300"
               }
             >
-              {running ? "Running" : "Stopped"}
+              {running ? (paused ? "Paused" : "Running") : "Stopped"}
             </span>
             {running && (
               <>
@@ -374,6 +408,24 @@ export default function SimulationAdminPage() {
             >
               {restarting ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
               Restart
+            </button>
+            <button
+              type="button"
+              onClick={() => void handlePause()}
+              disabled={!running || paused || pausing}
+              className="inline-flex items-center gap-2 rounded-md bg-slate-600 px-4 py-2 text-sm font-medium text-white hover:bg-slate-600/90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {pausing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pause className="h-4 w-4" />}
+              Pause
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleResume()}
+              disabled={!running || !paused || resuming}
+              className="inline-flex items-center gap-2 rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600/90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {resuming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+              Resume
             </button>
             <button
               type="button"

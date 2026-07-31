@@ -34,6 +34,19 @@ def _on_call_sql() -> Any:
     )
 
 
+def _realtime_service_level_percent(
+    sla_calls_answered: int,
+    calls_offered: int,
+    short_abandoned: int,
+) -> float:
+    """Inbound SLA % for live tile; capped at 100 even if source rows drift."""
+    eligible = max(calls_offered - short_abandoned, 0)
+    if eligible <= 0:
+        return 0.0
+    met = min(sla_calls_answered, eligible)
+    return min(round(met / eligible * 100.0, 1), 100.0)
+
+
 def _feed_row_from_interaction(row: Interaction) -> Dict[str, Any]:
     in_progress = row.ended_at is None and not row.abandoned
     duration = row.duration_seconds or 0
@@ -318,17 +331,24 @@ async def _build_sla_bands(
     short_abandoned: int,
 ) -> Dict[str, Any]:
     borderline_cap = sla_seconds + max(10, int(sla_seconds * 0.5))
+    inbound = Interaction.direction == "inbound"
     met_cond = and_(
+        inbound,
         Interaction.answered_at.isnot(None),
+        Interaction.queue_time_seconds.isnot(None),
         Interaction.queue_time_seconds <= sla_seconds,
     )
     borderline_cond = and_(
+        inbound,
         Interaction.answered_at.isnot(None),
+        Interaction.queue_time_seconds.isnot(None),
         Interaction.queue_time_seconds > sla_seconds,
         Interaction.queue_time_seconds <= borderline_cap,
     )
     missed_cond = and_(
+        inbound,
         Interaction.answered_at.isnot(None),
+        Interaction.queue_time_seconds.isnot(None),
         Interaction.queue_time_seconds > borderline_cap,
     )
     base = (
@@ -519,17 +539,21 @@ async def _build_live_snapshot(
     )
 
     short_abandon_cond = and_(
+        Interaction.direction == "inbound",
         Interaction.abandoned.is_(True),
         Interaction.queue_time_seconds.isnot(None),
         Interaction.queue_time_seconds <= short_abandon_threshold,
     )
     true_abandon_cond = and_(
+        Interaction.direction == "inbound",
         Interaction.abandoned.is_(True),
         Interaction.queue_time_seconds.isnot(None),
         Interaction.queue_time_seconds > short_abandon_threshold,
     )
     sla_answered_cond = and_(
+        Interaction.direction == "inbound",
         Interaction.answered_at.isnot(None),
+        Interaction.queue_time_seconds.isnot(None),
         Interaction.queue_time_seconds <= realtime_sla_seconds,
     )
 
@@ -556,10 +580,9 @@ async def _build_live_snapshot(
     sla_calls_answered = int(agg["sla_calls_answered"] or 0)
 
     sla_denominator = calls_offered - short_abandoned
-    if sla_denominator > 0:
-        service_level_realtime = round(sla_calls_answered / sla_denominator * 100.0, 1)
-    else:
-        service_level_realtime = 0.0
+    service_level_realtime = _realtime_service_level_percent(
+        sla_calls_answered, calls_offered, short_abandoned
+    )
 
     true_abandon_denominator = calls_offered - short_abandoned
     if true_abandon_denominator > 0:
@@ -615,6 +638,7 @@ async def _build_live_snapshot(
             "avg_speed_of_answer": float(avg_speed_of_answer),
             "max_abandon_wait": max_abandon_wait,
             "service_level_realtime": float(service_level_realtime),
+            "sla_calls_answered": float(sla_calls_answered),
             "agents_occupied_approx": float(agents_occupied_approx),
             "agents_in_acw_approx": float(agents_in_acw_approx),
             "realtime_sla_seconds": realtime_sla_seconds,

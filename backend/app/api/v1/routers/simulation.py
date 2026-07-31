@@ -107,6 +107,32 @@ async def stop_simulation(
     return {"stopped": True}
 
 
+@router.post("/pause")
+async def pause_simulation(
+    _admin: UserModel = Depends(require_roles("admin")),
+    tenant: TenantContext = Depends(tenant_required),
+) -> dict[str, bool]:
+    if not SimulationEngine.pause_for(tenant.tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Simulation is not running.",
+        )
+    return {"paused": True}
+
+
+@router.post("/resume")
+async def resume_simulation(
+    _admin: UserModel = Depends(require_roles("admin")),
+    tenant: TenantContext = Depends(tenant_required),
+) -> dict[str, bool]:
+    if not SimulationEngine.resume_for(tenant.tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Simulation is not running.",
+        )
+    return {"paused": False}
+
+
 @router.get("/status")
 async def simulation_status(
     _admin: UserModel = Depends(require_roles("admin")),

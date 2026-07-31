@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     # Allow local dev via a `.env` file (docker-compose will still inject env vars).
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
     DATABASE_URL: str = Field(..., description="SQLAlchemy database URL")
     REDIS_URL: str = Field(..., description="Redis connection URL")

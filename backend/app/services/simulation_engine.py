@@ -90,6 +90,48 @@ class SimulationEngine:
         self._low_csat_until: datetime | None = None
         self._revert_tasks: list[asyncio.Task] = []
         self._completion_tasks: list[asyncio.Task] = []
+        self._paused = False
+        self._pause_event = asyncio.Event()
+        self._pause_event.set()
+
+    def pause(self) -> None:
+        if self._paused:
+            return
+        self._paused = True
+        self._pause_event.clear()
+
+    def resume(self) -> None:
+        if not self._paused:
+            return
+        self._paused = False
+        self._pause_event.set()
+
+    async def _wait_if_paused(self) -> None:
+        await self._pause_event.wait()
+
+    async def _interruptible_sleep(self, seconds: float) -> None:
+        remaining = seconds
+        while remaining > 0:
+            await self._wait_if_paused()
+            chunk = min(remaining, 0.5)
+            await asyncio.sleep(chunk)
+            remaining -= chunk
+
+    @classmethod
+    def pause_for(cls, tenant_id: uuid.UUID) -> bool:
+        instance = cls._instances.get(tenant_id)
+        if instance is None:
+            return False
+        instance.pause()
+        return True
+
+    @classmethod
+    def resume_for(cls, tenant_id: uuid.UUID) -> bool:
+        instance = cls._instances.get(tenant_id)
+        if instance is None:
+            return False
+        instance.resume()
+        return True
 
     @classmethod
     def get(cls, tenant_id: uuid.UUID) -> SimulationEngine | None:
@@ -140,12 +182,14 @@ class SimulationEngine:
         if instance is None:
             return {
                 "running": False,
+                "paused": False,
                 "config": None,
                 "interactions_generated": 0,
                 "started_at": None,
             }
         return {
             "running": True,
+            "paused": instance._paused,
             "config": _config_to_dict(instance.config),
             "interactions_generated": instance.interactions_generated,
             "started_at": instance.started_at.isoformat() if instance.started_at else None,
@@ -239,11 +283,13 @@ class SimulationEngine:
     async def _run(self) -> None:
         try:
             while True:
+                await self._wait_if_paused()
                 base = random.uniform(8, 15)
                 if self._is_spike_active():
                     base = base / 3
                 sleep_seconds = base / max(self.config.speed_multiplier, 0.01)
-                await asyncio.sleep(sleep_seconds)
+                await self._interruptible_sleep(sleep_seconds)
+                await self._wait_if_paused()
                 await self._generate_interaction()
                 self.interactions_generated += 1
         except asyncio.CancelledError:

@@ -24,7 +24,7 @@ export type HelpGuideChapter = {
 export const HELP_GUIDE_META = {
   title: "CCPulse User Guide",
   subtitle: "Contact centre analytics — reports, live operations, and administration",
-  version: "1.0",
+  version: "1.1",
   updated: "July 2026",
 };
 
@@ -56,9 +56,13 @@ export const HELP_GUIDE_CHAPTERS: HelpGuideChapter[] = [
         image: { src: "/help/images/sidebar.png", alt: "CCPulse sidebar navigation", caption: "Sidebar — Overview, Analytics, Dashboards, and Admin" },
         bullets: [
           "Overview — Executive leadership snapshot",
-          "Analytics — Live ops, agents, queues, reports, AI Assistant, and more",
-          "Dashboards — Full-screen preset displays (supervisor roles)",
-          "Admin — Connectors, users, business units (administrators only)",
+          "My Performance — Agent-only view of personal KPIs and recent interactions (requires linked Agent ID)",
+          "Analytics — Live Operations, agents, queues, outbound, dispositions, CX, Report Builder, Dashboard Builder, AI Assistant",
+          "Dashboards — Full-screen preset wall displays (supervisor roles)",
+          "Wallboard — Large-format KPI strip and queue grid",
+          "Admin — Connectors, disposition codes, users, business units, simulation (administrators only)",
+          "Help — User Guide and Metrics Dictionary (with PDF downloads)",
+          "Settings — Account settings (MFA status, app version)",
         ],
       },
       {
@@ -73,6 +77,19 @@ export const HELP_GUIDE_CHAPTERS: HelpGuideChapter[] = [
           "Filters: Connector, Queue, Agent, Channel (multi-select)",
           "Use Select all / Unselect all within each filter panel",
           "Changing the date range refreshes metrics on the current page",
+          "Business unit scoping is applied automatically for restricted users — there is no BU filter in the top bar",
+        ],
+      },
+      {
+        id: "account-settings",
+        title: "Account settings",
+        paragraphs: [
+          "Open Settings from the sidebar footer to manage your account.",
+        ],
+        bullets: [
+          "View MFA status and when MFA was last verified",
+          "Disable MFA (requires current password and authenticator code)",
+          "See the installed application version",
         ],
       },
     ],
@@ -91,6 +108,7 @@ export const HELP_GUIDE_CHAPTERS: HelpGuideChapter[] = [
         bullets: [
           "KPI cards include sparklines and change vs. previous period",
           "Click any agent in the top agents table to open the detail drawer",
+          "Metrics use unified definitions — AHT is talk + hold + wrap; Calls Offered counts inbound interactions only",
         ],
       },
       {
@@ -98,12 +116,24 @@ export const HELP_GUIDE_CHAPTERS: HelpGuideChapter[] = [
         title: "Agents, Queues, and Outbound",
         bullets: [
           "Agents — Leaderboard with sortable columns; agent detail drawer with trends and interactions",
-          "Queues — Per-queue KPIs, SLA trends, volume charts, and heatmaps",
+          "Queues — Per-queue KPIs, SLA trends, volume charts, and heatmaps (respects business unit filters)",
           "Outbound — Campaign list and drill-down performance with contact import (admin)",
           "Dispositions — Outcome breakdown with donut chart and period comparison",
           "Customer Experience — CSAT, NPS, FCR, repeat-contact analysis",
         ],
         image: { src: "/help/images/agents.png", alt: "Agents analytics page", caption: "Agents page — leaderboard and performance metrics" },
+      },
+      {
+        id: "ai-assistant",
+        title: "AI Assistant",
+        paragraphs: [
+          "Ask natural-language questions about your contact-centre data. The assistant returns answers based on your tenant's metrics and can suggest follow-up questions.",
+        ],
+        bullets: [
+          "Available to supervisor, analyst, and admin roles",
+          "Use suggested prompts or type your own question",
+          "Copy answers or provide thumbs-up/down feedback",
+        ],
       },
     ],
   },
@@ -115,7 +145,7 @@ export const HELP_GUIDE_CHAPTERS: HelpGuideChapter[] = [
         id: "building-reports",
         title: "Building a custom report",
         paragraphs: [
-          "Report Builder lets you combine 80+ contact-centre metrics, choose how to group data, and preview charts and tables before saving or exporting.",
+          "Report Builder lets you combine 85+ contact-centre metrics, choose how to group data, and preview charts and tables before saving or exporting.",
         ],
         image: { src: "/help/images/report-builder.png", alt: "Report Builder page", caption: "Report Builder — metrics, group by, interval, and preview" },
         bullets: [
@@ -124,6 +154,8 @@ export const HELP_GUIDE_CHAPTERS: HelpGuideChapter[] = [
           "Group by: Summary, Agent, Queue, Channel, Team, Date, Week, Month, and more",
           "Interval control (30 min / Hour / Day / Week) appears for trend and heatmap metrics",
           "Run, Save, and Export as CSV, XLSX, or PDF",
+          "Version history — restore earlier saved configurations for any saved report",
+          "Schedule — optional email delivery on daily, weekly, or monthly cadence",
         ],
       },
       {
@@ -161,14 +193,49 @@ export const HELP_GUIDE_CHAPTERS: HelpGuideChapter[] = [
         id: "realtime",
         title: "Real-time monitoring",
         paragraphs: [
-          "Live Operations shows near-real-time KPIs, queue status, agent presence, and activity feeds via WebSocket updates.",
+          "Live Operations shows near-real-time KPIs for today (UTC midnight → now), queue status, agent presence, and activity feeds via WebSocket updates.",
         ],
         image: { src: "/help/images/live-operations.png", alt: "Live Operations dashboard", caption: "Live Operations — configurable metric tiles and queue status" },
         bullets: [
-          "Configure which metric tiles to show and drag to reorder",
-          "Set threshold alerts with colour tiers per metric",
-          "SLA achievement banner tracks progress against tenant targets",
-          "Agent presence is approximated from recent interactions unless a live connector provides true state",
+          "Four configurable sections: Agents Right Now, Inbound Right Now, Performance Today, Current Call Activity",
+          "Show/hide and reorder metric tiles and entire sections from the configuration panel",
+          "Set threshold alerts with colour tiers per metric (green / amber / red)",
+          "SLA Achievement banner tracks met, borderline, and missed bands against tenant targets",
+        ],
+      },
+      {
+        id: "live-metrics",
+        title: "Key live metrics",
+        paragraphs: [
+          "Live tiles use precise definitions that may differ from historical Report Builder metrics for the same label:",
+        ],
+        table: {
+          headers: ["Tile", "Definition"],
+          rows: [
+            ["Waiting", "Pre-answer only — open, not abandoned, not yet answered"],
+            ["Active Calls", "All open interactions today (includes in-progress answered calls)"],
+            ["Calls Abandoned", "True abandons today (inbound, exceeds short-abandon threshold)"],
+            ["True Abandon Rate", "True abandons ÷ (calls offered − short abandons)"],
+            ["Abandon Rate (Historical)", "Engine abandon_rate for today — all abandons ÷ all interactions"],
+            ["Service Level (Live)", "Inbound answered within tenant SLA seconds ÷ eligible offered; capped at 100%"],
+            ["Answered Within Service Level", "Count of inbound calls answered within tenant SLA seconds"],
+            ["SLA Today (Historical)", "Per-queue sla_target_seconds; answered-calls denominator"],
+            ["Avg Handle Time", "Talk + hold + wrap on completed interactions today"],
+            ["On Call / Unavailable", "Agent states approximated from recent interactions"],
+          ],
+        },
+      },
+      {
+        id: "live-sla-settings",
+        title: "Live SLA configuration",
+        paragraphs: [
+          "Administrators configure live SLA targets under Admin → Platform Settings, or directly from Live Operations via the SLA settings modal.",
+        ],
+        bullets: [
+          "realtime_sla_seconds — answer-time target for Service Level (Live) and Answered Within Service Level",
+          "realtime_sla_percent — target percentage shown on the SLA Achievement banner",
+          "short_abandon_seconds — abandons at or below this threshold are excluded from live SLA denominator and counted as Short Abandoned",
+          "Per-queue sla_target_seconds (queue configuration) affects SLA Today (Historical) only",
         ],
       },
     ],
@@ -189,9 +256,16 @@ export const HELP_GUIDE_CHAPTERS: HelpGuideChapter[] = [
       {
         id: "dashboard-builder",
         title: "Dashboard Builder",
+        paragraphs: [
+          "Dashboard Builder (under Analytics) lets you create custom metric dashboards that refresh automatically in display mode.",
+        ],
         bullets: [
-          "Create custom metric dashboards with filters",
-          "Launch full-screen display mode with auto-refresh (default 30 seconds)",
+          "Pick metrics from the full catalog; preview widgets before launching",
+          "Apply page-local slicers: Queue, Agent, Channel, Connector",
+          "Save, load, delete, and launch dashboards in a new tab (/display/{id})",
+          "Display mode auto-refreshes every 30 seconds with today's data",
+          "Historical metrics overlay live KPIs where mapped (e.g. total_interactions → calls_today, service_level → sla_today)",
+          "Version history — restore earlier saved dashboard configurations",
           "Viewers can refresh; analysts and above can create and edit",
         ],
       },
@@ -222,12 +296,37 @@ export const HELP_GUIDE_CHAPTERS: HelpGuideChapter[] = [
         ],
       },
       {
+        id: "platform-settings",
+        title: "Platform settings",
+        paragraphs: [
+          "Open Platform Settings from the link at the top of any Admin page.",
+        ],
+        bullets: [
+          "Timezone — controls how dates and times display across dashboards",
+          "Real-Time Service Level Settings — SLA seconds, SLA percent target, and short-abandon threshold for Live Operations",
+          "MFA Enforcement — require MFA for all users in the tenant",
+        ],
+      },
+      {
+        id: "simulation",
+        title: "Simulation engine",
+        paragraphs: [
+          "Admins can run a synthetic traffic simulation to demo or test Live Operations without a live connector feed.",
+        ],
+        bullets: [
+          "Configure speed multiplier, abandon rate, AHT, active agents, and outbound mix",
+          "Start, Stop, Restart, Pause, and Resume the simulation",
+          "Inject scenario events: volume spike, SLA breach, agent dropout, high abandon rate, low CSAT",
+          "Paused simulation freezes new interactions while preserving current live state",
+        ],
+      },
+      {
         id: "roles",
         title: "Roles and access",
         table: {
           headers: ["Role", "Typical access"],
           rows: [
-            ["Admin", "Full configuration and all analytics"],
+            ["Admin", "Full configuration, Platform Settings, simulation, and all analytics"],
             ["Supervisor", "Live ops, reports, dashboards, AI Assistant"],
             ["Analyst", "Reports, dashboards, deep-dive analytics"],
             ["Viewer", "Read-only analytics; cannot save or export reports"],
@@ -242,6 +341,61 @@ export const HELP_GUIDE_CHAPTERS: HelpGuideChapter[] = [
           "Business units scope which data restricted users can see. This is applied automatically — there is no Business Unit filter in the top bar.",
           "Admins and users with no BU assignment see all tenant data. Real-time views do not yet apply BU scoping.",
         ],
+      },
+    ],
+  },
+  {
+    id: "help-and-reference",
+    title: "Help and reference",
+    sections: [
+      {
+        id: "help-section",
+        title: "Using Help",
+        paragraphs: [
+          "The Help section contains two reference documents, each available in the app and as a downloadable PDF.",
+        ],
+        bullets: [
+          "User Guide — this document; product walkthrough, features, and administration",
+          "Metrics Dictionary — full data dictionary for all 85 historical and 27 live metrics with formulas and scope",
+          "Switch between documents using the tabs at the top of any Help page",
+          "Download PDF — each document has its own PDF export button",
+        ],
+      },
+      {
+        id: "metrics-dictionary",
+        title: "Metrics data dictionary",
+        paragraphs: [
+          "The Metrics Dictionary documents every historical and live metric in CCPulse — including metric IDs, formulas, scope, and where each metric appears.",
+          "Open Help → Metrics Dictionary, or go to /dashboard/help/metrics-dictionary.",
+        ],
+        bullets: [
+          "85 historical metrics from the MetricsEngine catalog (date-range analytics)",
+          "27 live metrics for Live Operations (today UTC → now)",
+          "Canonical definitions: AHT = talk + hold + wrap; Calls Offered = inbound only; live Service Level capped at 100%",
+          "Three SLA definitions on live UI: Service Level (Live), SLA Today (Historical), and SLA bands",
+          "Dashboard Builder live overlay mappings (historical metric → live KPI key)",
+          "Tenant settings that affect metric calculations",
+        ],
+      },
+      {
+        id: "metric-standards",
+        title: "Key metric standards",
+        paragraphs: [
+          "These standards apply across Report Builder, analytics pages, and Live Operations unless a tile subtitle says otherwise:",
+        ],
+        table: {
+          headers: ["Concept", "Standard definition"],
+          rows: [
+            ["Completed interaction", "abandoned = false AND ended_at IS NOT NULL"],
+            ["Average Handle Time (AHT)", "AVG(talk + hold + wrap) on completed interactions where sum > 0"],
+            ["Calls Offered", "Inbound interactions only (direction = inbound)"],
+            ["Waiting (live)", "Pre-answer queue wait — not abandoned, not yet answered"],
+            ["Short abandon", "Abandoned with queue time ≤ tenant short_abandon_seconds"],
+            ["True abandon", "Abandoned with queue time > tenant short_abandon_seconds"],
+            ["Historical Service Level", "Per-queue sla_target_seconds; answered calls as denominator"],
+            ["Live Service Level", "Tenant realtime_sla_seconds; inbound; excludes short abandons; max 100%"],
+          ],
+        },
       },
     ],
   },
