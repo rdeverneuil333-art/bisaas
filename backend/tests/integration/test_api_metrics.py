@@ -186,3 +186,68 @@ async def test_metrics_volume_trend_30min_grouped_by_queue(client, seeded_tenant
     rows = trend_res.json()
     assert isinstance(rows, list)
 
+
+@pytest.mark.anyio
+async def test_metrics_volume_trend_day_grouped_by_queue(client, seeded_tenant):
+    res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": seeded_tenant["analyst_email"], "password": "TestPassword123!"},
+    )
+    assert res.status_code == 200
+    token = res.json()["access_token"]
+
+    trend_res = await client.get(
+        "/api/v1/metrics/trend",
+        params={
+            "metric": "volume",
+            "interval": "day",
+            "group_by": "queue",
+            "date_from": "2026-03-23T00:00:00+00:00",
+            "date_to": "2026-03-24T00:00:00+00:00",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert trend_res.status_code == 200, trend_res.text
+    rows = trend_res.json()
+    assert isinstance(rows, list)
+    assert len(rows) >= 1
+    assert all("series" in row for row in rows)
+
+
+@pytest.mark.anyio
+async def test_metrics_queues_respects_queue_ids_filter(client, seeded_tenant):
+    res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": seeded_tenant["analyst_email"], "password": "TestPassword123!"},
+    )
+    assert res.status_code == 200
+    token = res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    params = {
+        "date_from": "2026-03-23T00:00:00+00:00",
+        "date_to": "2026-03-24T00:00:00+00:00",
+    }
+
+    all_queues = await client.get("/api/v1/metrics/queues", params=params, headers=headers)
+    assert all_queues.status_code == 200
+    assert len(all_queues.json()) >= 1
+
+    filtered = await client.get(
+        "/api/v1/metrics/queues",
+        params={**params, "queue_ids": ["nonexistent-queue"]},
+        headers=headers,
+    )
+    assert filtered.status_code == 200
+    assert filtered.json() == []
+
+    known_id = all_queues.json()[0]["queue_id"]
+    single = await client.get(
+        "/api/v1/metrics/queues",
+        params={**params, "queue_ids": [known_id]},
+        headers=headers,
+    )
+    assert single.status_code == 200
+    rows = single.json()
+    assert len(rows) == 1
+    assert rows[0]["queue_id"] == known_id
+

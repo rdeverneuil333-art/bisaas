@@ -30,6 +30,9 @@ type Props = {
   showLegend?: boolean;
   loading?: boolean;
   hideHeader?: boolean;
+  fadeEdges?: boolean;
+  animate?: boolean;
+  animationDuration?: number;
 };
 
 export function LineChart({
@@ -42,6 +45,9 @@ export function LineChart({
   showLegend = false,
   loading,
   hideHeader,
+  fadeEdges = true,
+  animate = true,
+  animationDuration = 0,
 }: Props) {
   const { rows, seriesKeys } = pivotLineSeries(data);
   const summary = `Line chart showing ${title}. ${data.length} data points across ${
@@ -68,6 +74,7 @@ export function LineChart({
         status={loading ? "loading" : "ready"}
         aspectRatio=""
         className="h-full min-h-0 w-full"
+        animationDuration={animationDuration}
       >
         <Grid horizontal vertical={false} />
         {seriesKeys.map((seriesKey, index) => (
@@ -75,6 +82,8 @@ export function LineChart({
             key={seriesKey}
             dataKey={seriesKey}
             stroke={colors[index % colors.length]}
+            fadeEdges={fadeEdges}
+            animate={animate}
           />
         ))}
         <XAxis />

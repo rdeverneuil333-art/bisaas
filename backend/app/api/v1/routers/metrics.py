@@ -335,6 +335,7 @@ async def heatmap(
     connector_ids: Optional[List[str]] = Query(default=None),
     queue_ids: Optional[List[str]] = Query(default=None),
     channels: Optional[List[str]] = Query(default=None),
+    direction: Optional[str] = Query(default=None, pattern="^(inbound|outbound)$"),
     user: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
     session: AsyncSession = Depends(get_session),
 ) -> List[Dict[str, Any]]:
@@ -344,6 +345,7 @@ async def heatmap(
         connector_ids=connector_ids,
         queue_ids=queue_ids,
         channels=channels,
+        direction=direction,
     )
     engine = MetricsEngine(session)
     metric_key = {
@@ -456,6 +458,7 @@ async def queues_metrics(
     date_from: datetime = Query(...),
     date_to: datetime = Query(...),
     connector_ids: Optional[List[str]] = Query(default=None),
+    queue_ids: Optional[List[str]] = Query(default=None),
     channels: Optional[List[str]] = Query(default=None),
     user: UserModel = Depends(get_current_user),
     _: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
@@ -528,6 +531,8 @@ async def queues_metrics(
     )
     if connector_uuid_filter:
         stmt = stmt.where(Interaction.connector_id.in_(connector_uuid_filter))
+    if queue_ids:
+        stmt = stmt.where(Interaction.queue_id.in_(queue_ids))
     if channels:
         stmt = stmt.where(Interaction.channel.in_(channels))
     stmt = await bu.apply_bu_filter(stmt, user, Interaction, session)

@@ -28,7 +28,6 @@ import {
   useHeatmapInteraction,
 } from "./heatmap-context";
 import {
-  getHeatmapContributionLevel,
   isHeatmapGhostBin,
   isHeatmapHoverEffectEnabled,
   resolveHeatmapDisplayRange,
@@ -53,7 +52,8 @@ function computeHeatmapCellFaded(
   hoveredCell: { column: number; row: number } | null,
   hoveredLegendLevel: number | null,
   cell: { column: number; row: number },
-  count: number
+  count: number,
+  valueLevel: (count: number) => number
 ): { isHighlighted: boolean; isDimmed: boolean } {
   if (isCellHovering && hoveredCell) {
     const isHighlighted =
@@ -61,8 +61,7 @@ function computeHeatmapCellFaded(
     return { isHighlighted, isDimmed: !isHighlighted };
   }
   if (isLevelHovering && hoveredLegendLevel !== null) {
-    const isHighlighted =
-      getHeatmapContributionLevel(count) === hoveredLegendLevel;
+    const isHighlighted = valueLevel(count) === hoveredLegendLevel;
     return { isHighlighted, isDimmed: !isHighlighted };
   }
   return { isHighlighted: false, isDimmed: false };
@@ -230,10 +229,11 @@ const HeatmapMotionCell = memo(function HeatmapMotionCell({
     loadingCellMaxOpacity,
     loadingCellRandomness,
     levelStyles,
+    valueLevel,
   } = useHeatmap();
 
   const levelStyle =
-    levelStyles[getHeatmapContributionLevel(bin.count ?? 0)] ?? levelStyles[0];
+    levelStyles[valueLevel(bin.count ?? 0)] ?? levelStyles[0];
   const targetFill = fillScale(bin.count);
   const emptyFill = fillScale(0);
   const patternFillOpacity = heatmapLevelCellFillOpacity(levelStyle);
@@ -447,6 +447,7 @@ export const HeatmapCells = memo(function HeatmapCells({
     chartStatus,
     colorScale: contextColorScale,
     fillScale: contextFillScale,
+    valueLevel,
   } = useHeatmap();
   const colorScale = colorScaleProp ?? contextColorScale;
   const fillScale = contextFillScale;
@@ -545,7 +546,8 @@ export const HeatmapCells = memo(function HeatmapCells({
                 hoveredCell,
                 hoveredLegendLevel,
                 cell,
-                bin.count
+                bin.count,
+                valueLevel
               );
 
               return (

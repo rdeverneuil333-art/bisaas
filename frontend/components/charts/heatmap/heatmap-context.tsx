@@ -77,6 +77,7 @@ export interface HeatmapContextValue {
   isReady: boolean;
   colorScale: (count: number | null | undefined) => string;
   fillScale: (count: number | null | undefined) => string;
+  valueLevel: (count: number) => number;
   levelStyles: HeatmapLevelStyles;
   containerRef: RefObject<HTMLDivElement | null>;
   chartStatus: ChartStatus;
@@ -173,6 +174,10 @@ export function useHeatmapInteraction(): HeatmapInteractionContextValue {
     );
   }
   return context;
+}
+
+export function useHeatmapOptional(): HeatmapContextValue | null {
+  return useContext(HeatmapContext);
 }
 
 export function useHeatmapInteractionOptional(): HeatmapInteractionContextValue | null {

@@ -24,6 +24,7 @@ class MetricFilters:
     connector_ids: List[str] | None = None
     teams: List[str] | None = None
     campaign_ids: List[str] | None = None
+    direction: str | None = None
     group_by: str | None = None  # agent|queue|channel|team (series) or hour|day|week (legacy interval)
     trend_interval: str | None = None  # hour|day|week|30min time bucket for trend metrics
 
@@ -91,6 +92,7 @@ class MetricsEngine:
             "connector_ids": _sorted_or_none(filters.connector_ids),
             "teams": _sorted_or_none(filters.teams),
             "campaign_ids": _sorted_or_none(filters.campaign_ids),
+            "direction": filters.direction,
             "group_by": filters.group_by,
             "trend_interval": filters.trend_interval,
         }
@@ -226,6 +228,8 @@ class MetricsEngine:
             preds.append(Interaction.team_id.in_(filters.teams))
         if filters.campaign_ids:
             preds.append(Interaction.campaign_id.in_([uuid.UUID(c) for c in filters.campaign_ids]))
+        if filters.direction:
+            preds.append(Interaction.direction == filters.direction)
         return preds
 
     def _outbound_predicates(self, tenant_id: uuid.UUID, filters: MetricFilters) -> List[Any]:
@@ -1026,7 +1030,7 @@ class MetricsEngine:
             bucket = self._bucket_expression(interval)
 
             if metric_name == "volume_trend":
-                if series_group_by == "queue" and interval in ("hour", "30min"):
+                if series_group_by == "queue" and interval in ("30min", "hour", "day", "week"):
                     return await self._volume_trend_grouped_by_queue(filters, preds, user, interval)
 
                 ungrouped_interval = interval if interval in ("hour", "day", "week") else "hour"

@@ -1,4 +1,5 @@
 import type { HeatmapColumn } from "./heatmap-context";
+import type { HeatmapLevelColors } from "./heatmap-colors";
 
 export type HourDayHeatmapPoint = {
   hour: number;
@@ -62,23 +63,50 @@ export function heatmapHourDayTooltipLabel(
   return `${day} ${String(hour).padStart(2, "0")}:00 — ${count.toFixed(1)}${suffix}`;
 }
 
+/** Map a metric value to legend level 0–4 relative to the dataset max. */
+export function getDataRelativeHeatmapLevel(value: number, max: number): number {
+  if (value <= 0) {
+    return 0;
+  }
+  if (max <= 0) {
+    return 0;
+  }
+  const ratio = Math.min(value / max, 1);
+  if (ratio <= 0.25) {
+    return 1;
+  }
+  if (ratio <= 0.5) {
+    return 2;
+  }
+  if (ratio <= 0.75) {
+    return 3;
+  }
+  return 4;
+}
+
+export function buildHourDayHeatmapValueLevel(
+  data: HourDayHeatmapPoint[]
+): (count: number | null | undefined) => number {
+  const max = Math.max(...data.map((point) => point.value), 1);
+  return (count) => getDataRelativeHeatmapLevel(count ?? 0, max);
+}
+
+export function buildThresholdHeatmapColorScale(
+  levelColors: HeatmapLevelColors,
+  valueLevel: (value: number) => number
+): (count: number | null | undefined) => string {
+  return (count) => {
+    const level = valueLevel(count ?? 0);
+    return levelColors[level] ?? levelColors[0];
+  };
+}
+
 export function buildHourDayHeatmapColorScale(
   data: HourDayHeatmapPoint[],
-  colorScale: [string, string, string]
+  levelColors: HeatmapLevelColors
 ): (count: number | null | undefined) => string {
   const max = Math.max(...data.map((point) => point.value), 1);
-  return (count) => {
-    const value = count ?? 0;
-    if (value <= 0) {
-      return "var(--chart-scale-01)";
-    }
-    const ratio = value / max;
-    if (ratio <= 0.33) {
-      return colorScale[0];
-    }
-    if (ratio <= 0.66) {
-      return colorScale[1];
-    }
-    return colorScale[2];
-  };
+  return buildThresholdHeatmapColorScale(levelColors, (value) =>
+    getDataRelativeHeatmapLevel(value, max)
+  );
 }

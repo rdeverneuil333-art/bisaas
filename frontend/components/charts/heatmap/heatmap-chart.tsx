@@ -56,6 +56,7 @@ import {
   type HeatmapSeparatorLayout,
   type HeatmapSeparatorParsedConfig,
   type HeatmapWeekStartDay,
+  getHeatmapContributionLevel,
   rotateHeatmapColumnBins,
 } from "./heatmap-utils";
 
@@ -84,6 +85,10 @@ export interface HeatmapChartProps {
   gap?: number;
   /** Override the default color scale. */
   colorScale?: (count: number | null | undefined) => string;
+  /** Override cell fill colors (defaults to `colorScale` when provided). */
+  fillScale?: (count: number | null | undefined) => string;
+  /** Maps a cell value to legend level 0–4 for hover sync. */
+  valueLevel?: (count: number) => number;
   /** Per-level colors for the Less → More scale (5 entries). */
   levelColors?: HeatmapLevelColors;
   /** Per-level fill styles (color and optional pattern). Takes precedence over `levelColors`. */
@@ -213,6 +218,7 @@ interface HeatmapChartInnerProps {
   layout: HeatmapLayout;
   colorScale: (count: number | null | undefined) => string;
   fillScale: (count: number | null | undefined) => string;
+  valueLevel: (count: number) => number;
   levelStyles: HeatmapLevelStyles;
   chartStatus: ChartStatus;
   chartPhase: ChartPhase;
@@ -246,6 +252,7 @@ function HeatmapChartInner({
   layout,
   colorScale,
   fillScale,
+  valueLevel,
   levelStyles,
   chartStatus,
   chartPhase,
@@ -376,6 +383,7 @@ function HeatmapChartInner({
       isReady: chartWidth >= 10 && height >= 10,
       colorScale,
       fillScale,
+      valueLevel,
       levelStyles,
       containerRef,
       chartStatus,
@@ -405,6 +413,7 @@ function HeatmapChartInner({
       chartWidth,
       colorScale,
       fillScale,
+      valueLevel,
       enterStaggerScale,
       enterTransition,
       gap,
@@ -626,6 +635,8 @@ export function HeatmapChart({
   binSize = 0,
   gap = 2,
   colorScale: colorScaleProp,
+  fillScale: fillScaleProp,
+  valueLevel: valueLevelProp,
   levelColors,
   levelStyles: levelStylesProp,
   aspectRatio,
@@ -655,8 +666,15 @@ export function HeatmapChart({
     [colorScaleProp, levelStyles]
   );
   const fillScale = useMemo(
-    () => buildHeatmapFillScale(levelStyles),
-    [levelStyles]
+    () =>
+      fillScaleProp ??
+      colorScaleProp ??
+      buildHeatmapFillScale(levelStyles),
+    [fillScaleProp, colorScaleProp, levelStyles]
+  );
+  const valueLevel = useMemo(
+    () => valueLevelProp ?? getHeatmapContributionLevel,
+    [valueLevelProp]
   );
 
   const { chartPhase, isLoaded, revealEpoch, revealMode, animateCells } =
@@ -696,6 +714,7 @@ export function HeatmapChart({
             enterStaggerScale={enterStaggerScale}
             enterTransition={enterTransition}
             fillScale={fillScale}
+            valueLevel={valueLevel}
             gap={gap}
             height={parentHeight}
             isLoaded={isLoaded}

@@ -7,7 +7,7 @@ import {
   defaultHeatmapColorScale,
   type HeatmapLevelStyles,
 } from "./heatmap-colors";
-import { useHeatmapInteractionOptional } from "./heatmap-context";
+import { useHeatmapInteractionOptional, useHeatmapOptional } from "./heatmap-context";
 import { HeatmapLegendGradient } from "./heatmap-legend-gradient";
 import { HeatmapLegendSwatch } from "./heatmap-legend-swatch";
 import {
@@ -83,6 +83,8 @@ export const HeatmapLegend = memo(function HeatmapLegend({
   className,
 }: HeatmapLegendProps) {
   const interaction = useHeatmapInteractionOptional();
+  const heatmap = useHeatmapOptional();
+  const valueLevel = heatmap?.valueLevel ?? getHeatmapContributionLevel;
   const isInteractive = interactive ?? interaction != null;
   const levelStyles =
     levelStylesProp ??
@@ -108,7 +110,7 @@ export const HeatmapLegend = memo(function HeatmapLegend({
 
   const highlightedLevel =
     hoveredLegendLevel ??
-    (tooltipData ? getHeatmapContributionLevel(tooltipData.count) : null);
+    (tooltipData ? valueLevel(tooltipData.count) : null);
   const hoverParams = { inactiveOpacity, inactiveScale, activeScale };
   const inactiveEnabled = isHeatmapHoverEffectEnabled(hoverParams);
   const isDimming =

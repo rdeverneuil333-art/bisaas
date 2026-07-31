@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import { useQuery, useQueries } from "@tanstack/react-query";
-import { Plug, Radio } from "lucide-react";
+import { ListOrdered, Plug, Radio } from "lucide-react";
 import { KPICard } from "@/components/widgets/KPICard";
 import { LineChart } from "@/components/charts/LineChart";
 import { BarChart } from "@/components/charts/BarChart";
@@ -16,27 +16,61 @@ import { apiClient } from "@/services/apiClient";
 import { buildFilterParams } from "@/hooks/useMetrics";
 import { usePageSlicers } from "@/hooks/usePageSlicers";
 import { CHANNEL_OPTIONS, mergeSlicerWithGlobalFilters } from "@/lib/slicerFilters";
+import {
+  formatVolumeIntervalLabel,
+  volumeChartHeight,
+  volumeChartMaxLabels,
+  volumeIntervalForRange,
+} from "@/lib/chartIntervalLabels";
+import { toBarChartRows } from "@/components/charts/chart-data-utils";
+import {
+  ABANDON_RATE_HEATMAP_COLORS,
+  getAbandonRateHeatmapLevel,
+} from "@/lib/abandonRateHeatmapScale";
 
 type TrendPoint = { timestamp: string; value: number; series?: string };
 
-const SLICER_KEYS = ["channels", "connector_ids"] as const;
+const SLICER_KEYS = ["queue_ids", "channels", "connector_ids"] as const;
+
+const INBOUND_VOLUME_HEATMAP_COLORS = [
+  "#eff6ff",
+  "#bfdbfe",
+  "#60a5fa",
+  "#2563eb",
+  "#1e3a8a",
+] as const;
 
 export default function QueuesPage() {
   const setPageTitle = useUiStore((s) => s.setPageTitle);
   const dateRange = useUiStore((s) => s.dateRange);
   const globalFilters = useUiStore((s) => s.selectedFilters);
   const connectors = useTenantStore((s) => s.connectors);
+  const tenantQueues = useTenantStore((s) => s.queues);
 
-  const { values, setSlicerValue, clearAll, toApiParams, hasActiveSlicers } = usePageSlicers([
+  const { values, setSlicerValue, clearAll, hasActiveSlicers } = usePageSlicers([
     ...SLICER_KEYS,
   ]);
 
+  const slicerParams = useMemo(() => {
+    const out: Record<string, string[] | undefined> = {};
+    for (const key of SLICER_KEYS) {
+      const selected = values[key];
+      out[key] = selected?.length ? selected : undefined;
+    }
+    return out;
+  }, [values]);
+
   const effectiveFilters = useMemo(
-    () => mergeSlicerWithGlobalFilters(globalFilters, toApiParams()),
-    [globalFilters, values, toApiParams]
+    () => mergeSlicerWithGlobalFilters(globalFilters, slicerParams),
+    [globalFilters, slicerParams]
   );
 
   const apiParams = useMemo(() => buildFilterParams(dateRange, effectiveFilters), [dateRange, effectiveFilters]);
+
+  const volumeInterval = useMemo(
+    () => volumeIntervalForRange(dateRange.from, dateRange.to),
+    [dateRange.from, dateRange.to]
+  );
 
   const {
     data: queues,
@@ -103,32 +137,16 @@ export default function QueuesPage() {
     isError: volError,
     refetch: refetchVol,
   } = useQuery({
-    queryKey: ["queue-volume-30min", dateRange, effectiveFilters, queueList],
+    queryKey: ["queue-volume-interval", dateRange, effectiveFilters, volumeInterval, queueList],
     enabled: queueList.length > 0,
     queryFn: async () => {
-      try {
-        const { data } = await apiClient.get<TrendPoint[]>("/metrics/trend", {
-          params: {
-            ...apiParams,
-            metric: "volume",
-            group_by: "queue",
-            interval: "30min",
-          },
-        });
-        if (Array.isArray(data) && data.length > 0) {
-          return data;
-        }
-      } catch {
-        /* fall back to per-queue hourly trends */
-      }
-      if (queueList.length === 0) return [];
       const results = await Promise.all(
         queueList.map(async (q) => {
           const { data } = await apiClient.get<TrendPoint[]>("/metrics/trend", {
             params: {
               ...apiParams,
               metric: "volume",
-              interval: "hour",
+              interval: volumeInterval,
               queue_ids: [q.queue_id],
             },
           });
@@ -140,15 +158,31 @@ export default function QueuesPage() {
   });
 
   const {
-    data: heatmap,
-    isLoading: heatmapLoading,
-    isError: heatmapError,
-    refetch: refetchHeatmap,
+    data: abandonHeatmap,
+    isLoading: abandonHeatmapLoading,
+    isError: abandonHeatmapError,
+    refetch: refetchAbandonHeatmap,
   } = useQuery({
-    queryKey: ["queues-heatmap", dateRange, effectiveFilters],
+    queryKey: ["queues-abandon-heatmap", dateRange, effectiveFilters],
     queryFn: async () => {
       const { data } = await apiClient.get("/metrics/heatmap", {
         params: { ...apiParams, metric: "abandon_rate" },
+      });
+      if (!Array.isArray(data)) throw new Error("Invalid heatmap response");
+      return data;
+    },
+  });
+
+  const {
+    data: inboundVolumeHeatmap,
+    isLoading: inboundHeatmapLoading,
+    isError: inboundHeatmapError,
+    refetch: refetchInboundHeatmap,
+  } = useQuery({
+    queryKey: ["queues-inbound-volume-heatmap", dateRange, effectiveFilters],
+    queryFn: async () => {
+      const { data } = await apiClient.get("/metrics/heatmap", {
+        params: { ...apiParams, metric: "volume", direction: "inbound" },
       });
       if (!Array.isArray(data)) throw new Error("Invalid heatmap response");
       return data;
@@ -159,8 +193,28 @@ export default function QueuesPage() {
 
   const subtitle = `${new Date(dateRange.from).toLocaleDateString()} – ${new Date(dateRange.to).toLocaleDateString()}`;
 
+  const queueFilterOptions = useMemo(() => {
+    if (tenantQueues.length > 0) {
+      return tenantQueues.map((q) => ({
+        value: q.queue_id,
+        label: q.name ?? q.queue_id,
+      }));
+    }
+    return queueList.map((q) => ({
+      value: q.queue_id,
+      label: q.queue_name,
+    }));
+  }, [queueList, tenantQueues]);
+
   const slicerConfigs = useMemo(
     () => [
+      {
+        key: "queue_ids",
+        label: "Inbound Queue",
+        type: "multi-select" as const,
+        icon: <ListOrdered className="h-3.5 w-3.5" />,
+        options: queueFilterOptions,
+      },
       {
         key: "channels",
         label: "Channel",
@@ -179,8 +233,24 @@ export default function QueuesPage() {
         })),
       },
     ],
-    [connectors]
+    [connectors, queueFilterOptions]
   );
+
+  const volumeBar = useMemo(
+    () =>
+      (volumeByQueue ?? []).map((p) => ({
+        timestamp: p.timestamp,
+        label: formatVolumeIntervalLabel(p.timestamp, dateRange.from, dateRange.to, volumeInterval),
+        value: p.value,
+        series: p.series ?? "Unknown",
+      })),
+    [volumeByQueue, dateRange.from, dateRange.to, volumeInterval]
+  );
+
+  const volumeCategoryCount = useMemo(() => {
+    const { rows } = toBarChartRows(volumeBar);
+    return rows.length;
+  }, [volumeBar]);
 
   if (isError) {
     return (
@@ -212,13 +282,6 @@ export default function QueuesPage() {
       </div>
     );
   }
-
-  const volumeBar = (volumeByQueue ?? []).map((p) => ({
-    timestamp: p.timestamp,
-    label: new Date(p.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-    value: p.value,
-    series: p.series ?? "Unknown",
-  }));
 
   return (
     <div className="space-y-6">
@@ -264,6 +327,8 @@ export default function QueuesPage() {
           data={slaTrendData}
           loading={slaTrendLoading}
           showLegend
+          fadeEdges={false}
+          animate={false}
         />
       )}
       {showVolumeNote ? (
@@ -278,18 +343,37 @@ export default function QueuesPage() {
           data={volumeBar}
           loading={volLoading}
           stacked
+          showLegend
+          height={volumeChartHeight(volumeCategoryCount)}
+          maxLabels={volumeChartMaxLabels(volumeCategoryCount)}
         />
       )}
-      {heatmapError ? (
-        <ErrorCard message="Could not load abandon rate heatmap." onRetry={() => void refetchHeatmap()} />
+      {abandonHeatmapError ? (
+        <ErrorCard message="Could not load abandon rate heatmap." onRetry={() => void refetchAbandonHeatmap()} />
       ) : (
         <HeatmapChart
           title="Abandon Rate Heatmap"
-          subtitle={subtitle}
-          data={heatmap ?? []}
-          loading={heatmapLoading}
-          colorScale={["#dcfce7", "#fef3c7", "#fee2e2"]}
+          subtitle={`${subtitle} · Green 0–3%, yellow-green 3–5%, yellow 5–8%, orange 8–10%, red above 10%`}
+          data={abandonHeatmap ?? []}
+          loading={abandonHeatmapLoading}
+          colorScale={ABANDON_RATE_HEATMAP_COLORS}
+          valueLevel={getAbandonRateHeatmapLevel}
           valueSuffix="% abandon rate"
+        />
+      )}
+      {inboundHeatmapError ? (
+        <ErrorCard
+          message="Could not load inbound interaction volume heatmap."
+          onRetry={() => void refetchInboundHeatmap()}
+        />
+      ) : (
+        <HeatmapChart
+          title="Inbound Interaction Volume Heatmap"
+          subtitle={`${subtitle} · All inbound channels (voice, chat, email, SMS, and others)`}
+          data={inboundVolumeHeatmap ?? []}
+          loading={inboundHeatmapLoading}
+          colorScale={INBOUND_VOLUME_HEATMAP_COLORS}
+          valueSuffix="interactions"
         />
       )}
     </div>

@@ -31,6 +31,7 @@ type Props = {
   showPercentLabels?: boolean;
   showLegend?: boolean;
   hideHeader?: boolean;
+  maxLabels?: number;
 };
 
 export function BarChart({
@@ -45,6 +46,7 @@ export function BarChart({
   loading,
   hideHeader,
   showLegend = false,
+  maxLabels,
 }: Props) {
   const { rows, seriesKeys, multiSeries } = toBarChartRows(data);
   const summary = multiSeries
@@ -92,7 +94,10 @@ export function BarChart({
         {isHorizontal ? (
           <BarYAxis showAllLabels labelMaxWidth={margin.left - 12} />
         ) : (
-          <BarXAxis showAllLabels maxLabels={24} />
+          <BarXAxis
+            showAllLabels={maxLabels == null}
+            maxLabels={maxLabels ?? 24}
+          />
         )}
         <ChartTooltip />
       </BklitBarChart>

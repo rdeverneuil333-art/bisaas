@@ -9,19 +9,38 @@ import { HeatmapTooltip } from "@/components/charts/heatmap/heatmap-tooltip";
 import { HourHeatmapXAxis } from "@/components/charts/heatmap/hour-heatmap-x-axis";
 import {
   buildHourDayHeatmapColorScale,
+  buildHourDayHeatmapValueLevel,
+  buildThresholdHeatmapColorScale,
   heatmapHourDayTooltipLabel,
   toHourDayHeatmapColumns,
   type HourDayHeatmapPoint,
 } from "@/components/charts/heatmap/hour-day-data";
+import {
+  levelStylesFromColors,
+  type HeatmapLevelColors,
+} from "@/components/charts/heatmap/heatmap-colors";
 import { GlassCard } from "@/components/ui/GlassCard";
 
 export type HeatmapPoint = HourDayHeatmapPoint;
+
+type ColorScaleInput = [string, string, string] | readonly [string, string, string, string, string];
+
+/** Normalize 3- or 5-stop scales into 5 heatmap contribution levels. */
+function normalizeLevelColors(scale: ColorScaleInput): HeatmapLevelColors {
+  const colors = [...scale] as string[];
+  if (colors.length >= 5) {
+    return [colors[0]!, colors[1]!, colors[2]!, colors[3]!, colors[4]!];
+  }
+  return [colors[0]!, colors[0]!, colors[1]!, colors[2]!, colors[2]!];
+}
 
 type Props = {
   data: HeatmapPoint[];
   title: string;
   subtitle?: string;
-  colorScale: [string, string, string];
+  colorScale: ColorScaleInput;
+  /** Fixed value-to-level mapping (e.g. abandon-rate thresholds). Defaults to data-relative scaling. */
+  valueLevel?: (count: number) => number;
   height?: number;
   valueSuffix?: string;
   loading?: boolean;
@@ -32,15 +51,26 @@ export function HeatmapChart({
   title,
   subtitle,
   colorScale,
+  valueLevel: valueLevelProp,
   height = 320,
   valueSuffix = "%",
   loading,
 }: Props) {
   const columns = useMemo(() => toHourDayHeatmapColumns(data), [data]);
-  const colorFn = useMemo(
-    () => buildHourDayHeatmapColorScale(data, colorScale),
-    [colorScale, data]
-  );
+  const levelColors = useMemo(() => normalizeLevelColors(colorScale), [colorScale]);
+  const levelStyles = useMemo(() => levelStylesFromColors(levelColors), [levelColors]);
+  const valueLevelFn = useMemo(() => {
+    if (valueLevelProp) {
+      return (count: number | null | undefined) => valueLevelProp(count ?? 0);
+    }
+    return buildHourDayHeatmapValueLevel(data);
+  }, [valueLevelProp, data]);
+  const colorFn = useMemo(() => {
+    if (valueLevelProp) {
+      return buildThresholdHeatmapColorScale(levelColors, valueLevelProp);
+    }
+    return buildHourDayHeatmapColorScale(data, levelColors);
+  }, [valueLevelProp, data, levelColors]);
   const max = useMemo(() => Math.max(...data.map((point) => point.value), 1), [data]);
   const summaryId = `heatmap-${title.replace(/\s/g, "-")}`;
 
@@ -64,6 +94,8 @@ export function HeatmapChart({
           weekStartDay={1}
           layout="fill"
           colorScale={colorFn}
+          levelStyles={levelStyles}
+          valueLevel={valueLevelFn}
           margin={{ top: 8, right: 12, bottom: 28, left: 36 }}
           gap={2}
           status={loading ? "loading" : "ready"}

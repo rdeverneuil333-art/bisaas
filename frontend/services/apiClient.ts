@@ -10,6 +10,24 @@ const baseURL =
 export const apiClient = axios.create({
   baseURL,
   headers: { "Content-Type": "application/json" },
+  paramsSerializer: {
+    serialize(params) {
+      const searchParams = new URLSearchParams();
+      for (const [key, value] of Object.entries(params)) {
+        if (value === undefined || value === null) continue;
+        if (Array.isArray(value)) {
+          for (const item of value) {
+            if (item !== undefined && item !== null) {
+              searchParams.append(key, String(item));
+            }
+          }
+        } else {
+          searchParams.append(key, String(value));
+        }
+      }
+      return searchParams.toString();
+    },
+  },
 });
 
 let refreshPromise: Promise<string | null> | null = null;
