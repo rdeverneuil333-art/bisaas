@@ -247,11 +247,11 @@ export default function ConnectorsAdminPage() {
 
     setBackfilling(true);
     try {
-      await apiClient.post(`/connectors/${backfillConnectorId}/backfill`, {
+      const { data } = await apiClient.post(`/connectors/${backfillConnectorId}/backfill`, {
         since: fromDate.toISOString(),
         until: toDate.toISOString(),
       });
-      toast.success("Backfill started. Historical data will sync in the background.");
+      toast.success(`Backfill complete: ${data?.processed ?? 0} contacts imported.`);
       setBackfillOpen(false);
       void qc.invalidateQueries({ queryKey: ["connectors-admin"] });
     } catch (error) {
