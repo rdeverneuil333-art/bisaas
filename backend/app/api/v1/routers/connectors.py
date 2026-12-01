@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import functools
 import uuid as uuidlib
 from typing import Any, Dict, Literal, Optional
 
@@ -271,11 +272,13 @@ async def test_connector_credentials(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing api_key in connector credentials")
         headers = {"Authorization": f"Bearer {api_key}"}
         resp = await anyio.to_thread.run_sync(
-            requests.get,
-            "https://api.aircall.io/v1/users",
-            params={"per_page": 1, "page": 1},
-            headers=headers,
-            timeout=15,
+            functools.partial(
+                requests.get,
+                "https://api.aircall.io/v1/users",
+                params={"per_page": 1, "page": 1},
+                headers=headers,
+                timeout=15,
+            )
         )
         if resp.status_code >= 400:
             raise HTTPException(status_code=resp.status_code, detail="Aircall credentials test failed")
@@ -299,7 +302,7 @@ async def test_connector_credentials(
             aws_secret_access_key=secret_access_key,
             region_name=region,
         )
-        await anyio.to_thread.run_sync(connect.list_users, InstanceId=instance_id, MaxResults=5)
+        await anyio.to_thread.run_sync(functools.partial(connect.list_users, InstanceId=instance_id, MaxResults=5))
 
     # If we got here, creds are usable.
     return {"status": "ok", "platform": connector.platform}
