@@ -8,10 +8,10 @@ from datetime import datetime, timezone
 
 import pytest
 import responses
-from sqlalchemy import text
+from sqlalchemy import func, select
 
 from connectors.aircall import AircallConnector
-from app.db.models import Connector as ConnectorModel, Interaction, Tenant, Agent
+from app.db.models import Agent, Connector as ConnectorModel, Disposition, Interaction, Queue, Tenant
 
 
 def test_aircall_signature_verification_rejects_tampered_payload():
@@ -134,17 +134,33 @@ async def test_aircall_sync_agents_upserts_using_responses_mock(session):
         ],
     )
 
+    # sync_agents also syncs queues (/teams) and dispositions (/tags).
+    responses.add(
+        responses.GET,
+        "https://api.aircall.io/v1/teams",
+        json={"teams": [{"id": "queue-1", "name": "Support"}]},
+        status=200,
+        match=[responses.matchers.query_param_matcher({"per_page": "50", "page": "1"})],
+    )
+    responses.add(
+        responses.GET,
+        "https://api.aircall.io/v1/tags",
+        json={"tags": [{"id": "tag-1", "name": "Resolved"}]},
+        status=200,
+        match=[responses.matchers.query_param_matcher({"per_page": "50", "page": "1"})],
+    )
+
     await connector.sync_agents(session)
     await session.commit()
 
-    # Validate at least one row exists.
-    agent_stmt = text(
-        "select count(*) from agents where tenant_id = :tenant_id and external_id = :external_id and connector_id = :connector_id"
-    )
-    res = await session.execute(
-        agent_stmt,
-        {"tenant_id": tenant_id, "external_id": "agent-1", "connector_id": connector_id},
-    )
-    count = res.scalar_one()
-    assert count == 1
-
+    for model, external_id in ((Agent, "agent-1"), (Queue, "queue-1"), (Disposition, "tag-1")):
+        res = await session.execute(
+            select(func.count())
+            .select_from(model)
+            .where(
+                model.tenant_id == tenant_id,
+                model.external_id == external_id,
+                model.connector_id == connector_id,
+            )
+        )
+        assert res.scalar_one() == 1, model.__name__

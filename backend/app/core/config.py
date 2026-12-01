@@ -98,7 +98,9 @@ class Settings(BaseSettings):
                     "Refusing to seed in production with the default demo password."
                 )
 
-        if len(password) < 12:
+        # The length rule applies to an explicitly configured password; the
+        # built-in development default is shorter and is rejected in production above.
+        if self.DEMO_SEED_PASSWORD and len(password) < 12:
             raise SystemExit("DEMO_SEED_PASSWORD must be at least 12 characters.")
 
         return password

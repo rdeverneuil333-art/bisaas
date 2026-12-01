@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import anyio
 import datetime as dt
+import functools
 import hashlib
 import hmac
 import logging
@@ -269,7 +270,7 @@ class AmazonConnectConnector(BaseConnector):
             params: Dict[str, Any] = {"InstanceId": instance_id, "MaxResults": 50}
             if next_token:
                 params["NextToken"] = next_token
-            resp = await anyio.to_thread.run_sync(connect.list_users, **params)
+            resp = await anyio.to_thread.run_sync(functools.partial(connect.list_users, **params))
             users = resp.get("UserSummaryList") or []
             for u in users:
                 yield u
@@ -297,7 +298,7 @@ class AmazonConnectConnector(BaseConnector):
             params: Dict[str, Any] = {"InstanceId": instance_id, "MaxResults": 50}
             if next_token:
                 params["NextToken"] = next_token
-            resp = await anyio.to_thread.run_sync(connect.list_queues, **params)
+            resp = await anyio.to_thread.run_sync(functools.partial(connect.list_queues, **params))
             queues = resp.get("QueueSummaryList") or []
             for q in queues:
                 yield q
@@ -339,7 +340,7 @@ class AmazonConnectConnector(BaseConnector):
                 params["NextToken"] = next_token
 
             try:
-                resp = await anyio.to_thread.run_sync(connect.search_contacts, **params)
+                resp = await anyio.to_thread.run_sync(functools.partial(connect.search_contacts, **params))
             except ClientError as exc:
                 logger.error("Amazon Connect search_contacts failed: %s", exc)
                 return processed
@@ -351,9 +352,11 @@ class AmazonConnectConnector(BaseConnector):
 
                 try:
                     detail = await anyio.to_thread.run_sync(
-                        connect.describe_contact,
-                        InstanceId=instance_id,
-                        ContactId=contact_id,
+                        functools.partial(
+                            connect.describe_contact,
+                            InstanceId=instance_id,
+                            ContactId=contact_id,
+                        )
                     )
                 except ClientError as exc:
                     logger.error(

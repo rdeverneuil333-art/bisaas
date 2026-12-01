@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import anyio
 import datetime as dt
+import functools
 import hashlib
 import hmac
 import uuid
@@ -242,7 +243,7 @@ class AircallConnector(BaseConnector):
         while True:
             params = {"per_page": 50, "page": page}
             resp = await anyio.to_thread.run_sync(
-                requests.get, f"{self.BASE_URL}/tags", params=params, headers=headers, timeout=30
+                functools.partial(requests.get, f"{self.BASE_URL}/tags", params=params, headers=headers, timeout=30)
             )
             resp.raise_for_status()
             data = resp.json()
@@ -326,7 +327,7 @@ class AircallConnector(BaseConnector):
         while True:
             params = {"per_page": 50, "page": page}
             resp = await anyio.to_thread.run_sync(
-                requests.get, f"{self.BASE_URL}/users", params=params, headers=headers, timeout=30
+                functools.partial(requests.get, f"{self.BASE_URL}/users", params=params, headers=headers, timeout=30)
             )
             resp.raise_for_status()
             data = resp.json()
@@ -349,7 +350,7 @@ class AircallConnector(BaseConnector):
         while True:
             params = {"per_page": 50, "page": page}
             resp = await anyio.to_thread.run_sync(
-                requests.get, f"{self.BASE_URL}/teams", params=params, headers=headers, timeout=30
+                functools.partial(requests.get, f"{self.BASE_URL}/teams", params=params, headers=headers, timeout=30)
             )
             resp.raise_for_status()
             data = resp.json()
@@ -377,7 +378,7 @@ class AircallConnector(BaseConnector):
                 "page": page,
             }
             resp = await anyio.to_thread.run_sync(
-                requests.get, f"{self.BASE_URL}/calls", params=params, headers=headers, timeout=60
+                functools.partial(requests.get, f"{self.BASE_URL}/calls", params=params, headers=headers, timeout=60)
             )
             resp.raise_for_status()
             data = resp.json()
