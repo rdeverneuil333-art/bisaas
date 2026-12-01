@@ -19,31 +19,26 @@ test("add connector offers only the implemented platforms", async ({ page }) => 
   await page.getByRole("button", { name: "Cancel" }).click();
 });
 
-test("a failed Test & Save does not leave a connector behind", async ({ page }) => {
-  // KNOWN BUG: the modal POSTs /connectors before testing, so a failed test still saves the
-  // connector. Amazon Connect also cannot pass: the form only collects an "API key", while the
-  // backend needs access key, secret, region and instance id. See admin/connectors/page.tsx.
-  test.fail();
+test("Amazon Connect asks for all its credentials and saves nothing until they pass", async ({ page }) => {
   const name = `E2E connector ${Date.now()}`;
   await page.goto("/admin/connectors");
+  await expect(main(page).getByText("Demo Aircall")).toBeVisible();
   await main(page).getByRole("button", { name: "Add Connector" }).click();
   await page.getByLabel("Select platform").selectOption("amazon_connect");
-  await page.getByLabel("Display name").fill(name);
-  await page.getByLabel("API key").fill("not-a-real-key");
-  await page.getByRole("button", { name: "Test & Save" }).click();
-  await expect(page.getByText(/Missing instance_id/).first()).toBeVisible();
-  await page.getByRole("button", { name: "Cancel" }).click();
-  await page.reload();
-  await expect(main(page).getByText("Demo Aircall")).toBeVisible(); // list has loaded
-  try {
-    await expect(main(page).getByText(name)).toHaveCount(0);
-  } finally {
-    // Deactivate any orphan so it does not pile up across runs.
-    const api = await apiAs("admin");
-    const { items } = await (await api.get("connectors")).json();
-    for (const c of items.filter((c: { display_name: string }) => c.display_name === name)) {
-      await api.delete(`connectors/${c.connector_id}`);
-    }
-    await api.dispose();
+  for (const field of ["Access key ID", "Secret access key", "Region", "Instance ID"]) {
+    await expect(page.getByLabel(field, { exact: true })).toBeVisible();
   }
+  await page.getByLabel("Display name").fill(name);
+  await page.getByLabel("Access key ID", { exact: true }).fill("AKIAEXAMPLE");
+  await page.getByLabel("Secret access key", { exact: true }).fill("not-a-real-secret");
+  await page.getByLabel("Region", { exact: true }).fill("eu-west-2");
+  await page.getByRole("button", { name: "Test & Save" }).click();
+  await expect(page.getByText("Enter Instance ID")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // Nothing was saved.
+  const api = await apiAs("admin");
+  const { items } = await (await api.get("connectors")).json();
+  await api.dispose();
+  expect(items.map((c: { display_name: string }) => c.display_name)).not.toContain(name);
 });

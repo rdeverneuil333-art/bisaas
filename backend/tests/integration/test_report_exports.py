@@ -205,3 +205,67 @@ async def test_pdf_export_does_not_fetch_urls_from_report_name(client, export_ct
     srv.close()
     assert res.status_code == 200
     assert hits == [], f"server made an outbound request: {hits[0][:60]!r}"
+
+
+# --- date-grouped rows (Postgres returns timezone-aware datetimes) --------------------------
+
+
+def _date_rows():
+    from datetime import datetime, timezone
+
+    return [
+        {"date": datetime(2026, 11, 30, tzinfo=timezone.utc), "total_interactions": 12, "service_level": 81.5},
+        {"date": datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc), "total_interactions": 7, "service_level": None},
+    ]
+
+
+def test_xlsx_export_accepts_timezone_aware_datetimes():
+    from datetime import datetime
+
+    from app.services.report_service import _export_xlsx_bytes
+
+    chunks, content_type, _ = _export_xlsx_bytes(_date_rows(), "Daily", report_metrics=["total_interactions"])
+    ws = load_workbook(io.BytesIO(b"".join(chunks))).active
+    assert ws.cell(row=2, column=1).value == datetime(2026, 11, 30)
+    assert ws.cell(row=3, column=1).value == datetime(2026, 12, 1, 9, 30)
+    assert ws.cell(row=2, column=2).value == 12
+
+
+def test_pdf_export_renders_datetimes_and_plain_values(monkeypatch):
+    from datetime import datetime, timezone
+
+    import app.services.report_service as rs
+
+    captured = {}
+
+    class FakeHTML:
+        def __init__(self, string, **kwargs):
+            captured["html"] = string
+
+        def write_pdf(self, *args, **kwargs):
+            return b"%PDF-fake"
+
+    monkeypatch.setattr("weasyprint.HTML", FakeHTML)
+    chunks, content_type, _ = rs._export_pdf_bytes(
+        _date_rows(),
+        "Daily",
+        tenant_name="Acme",
+        date_from=datetime(2026, 11, 30, tzinfo=timezone.utc),
+        date_to=datetime(2026, 12, 2, tzinfo=timezone.utc),
+        report_metrics=["total_interactions"],
+    )
+    assert content_type == "application/pdf"
+    html = captured["html"]
+    assert "<td>2026-11-30</td>" in html
+    assert "<td>2026-12-01 09:30</td>" in html
+    assert "<td>81.5</td>" in html
+    assert "<td>null</td>" not in html  # missing values render as empty cells
+
+
+async def test_date_grouped_report_exports_in_every_format(client, export_ctx):
+    h = export_ctx["headers"]
+    config = {"metrics": ["total_interactions"], "group_by": "date", "date_range": DAY}
+    rid = await _create(client, h, name="Daily", config=config)
+    for fmt in ("csv", "xlsx", "pdf"):
+        res = await _export(client, h, rid, fmt)
+        assert res.status_code == 200, (fmt, res.text)

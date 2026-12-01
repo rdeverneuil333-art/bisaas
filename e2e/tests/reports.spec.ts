@@ -68,17 +68,10 @@ test.describe("report grouped by date", () => {
 
   for (const format of ["xlsx", "pdf"] as const) {
     test(`exports to ${format.toUpperCase()}`, async ({ page }) => {
-      // KNOWN BUG: GET /reports/{id}/export returns 500 for date-grouped rows.
-      // XLSX: openpyxl rejects timezone-aware datetimes. PDF: json.dumps() cannot serialise datetime.
-      // Both in backend/app/services/report_service.py. Remove when fixed.
-      test.fail();
       const name = `E2E daily ${format} ${Date.now()}`;
       await startFromTemplate(page, "Daily Operations Summary", name);
-      try {
-        await exportAndCheck(page, name, format);
-      } finally {
-        await deleteReport(page, name);
-      }
+      await exportAndCheck(page, name, format);
+      await deleteReport(page, name);
     });
   }
 });

@@ -50,8 +50,13 @@ async def list_connectors(
     }
 
 
+# Only platforms with a connector implementation (see connectors/ and _get_connector_instance).
+SupportedPlatform = Literal["aircall", "amazon_connect"]
+AMAZON_CONNECT_REQUIRED = ("access_key_id", "secret_access_key", "region", "instance_id")
+
+
 class ConnectorCreateRequest(BaseModel):
-    platform: Literal["aircall", "amazon_connect", "five9", "zendesk", "freshdesk", "dialpad"]
+    platform: SupportedPlatform
     display_name: Optional[str] = None
     credentials: Dict[str, Any]
     webhook_secret: Optional[str] = None
@@ -240,6 +245,71 @@ async def connector_status(
     }
 
 
+async def _check_credentials(platform: str, credentials: Dict[str, Any]) -> None:
+    """Make one small read call to the provider. Raises HTTPException when the credentials fail."""
+    import anyio
+    import requests
+
+    if platform == "aircall":
+        api_key = credentials.get("api_key") or ""
+        if not api_key:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing api_key in connector credentials")
+        try:
+            resp = await anyio.to_thread.run_sync(
+                functools.partial(
+                    requests.get,
+                    "https://api.aircall.io/v1/users",
+                    params={"per_page": 1, "page": 1},
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    timeout=15,
+                )
+            )
+        except requests.RequestException as e:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Could not reach Aircall") from e
+        if resp.status_code >= 400:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Aircall credentials test failed")
+        return
+
+    if platform == "amazon_connect":
+        missing = [k for k in AMAZON_CONNECT_REQUIRED if not credentials.get(k)]
+        if "instance_id" in missing and credentials.get("instanceId"):
+            missing.remove("instance_id")
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Missing Amazon Connect credentials: {', '.join(missing)}",
+            )
+        import boto3
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        connect = boto3.client(
+            "connect",
+            aws_access_key_id=credentials["access_key_id"],
+            aws_secret_access_key=credentials["secret_access_key"],
+            region_name=credentials["region"],
+        )
+        instance_id = credentials.get("instance_id") or credentials.get("instanceId")
+        try:
+            await anyio.to_thread.run_sync(functools.partial(connect.list_users, InstanceId=instance_id, MaxResults=5))
+        except (ClientError, BotoCoreError) as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Amazon Connect credentials test failed") from e
+        return
+
+    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported connector platform: {platform}")
+
+
+class ConnectorCredentialsTestRequest(BaseModel):
+    platform: SupportedPlatform
+    credentials: Dict[str, Any]
+
+
+@router.post("/test", dependencies=_admin_only)
+async def test_new_connector_credentials(body: ConnectorCredentialsTestRequest) -> dict:
+    """Check credentials before a connector is saved. Nothing is stored."""
+    await _check_credentials(body.platform, body.credentials)
+    return {"status": "ok", "platform": body.platform}
+
+
 @router.post("/{connector_id}/test", dependencies=_admin_only)
 async def test_connector_credentials(
     connector_id: str,
@@ -247,8 +317,6 @@ async def test_connector_credentials(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     from app.db.models import Connector as ConnectorModel
-    import anyio
-    import requests
 
     connector_uuid = uuidlib.UUID(connector_id)
     stmt = select(ConnectorModel).where(
@@ -260,56 +328,7 @@ async def test_connector_credentials(
     if not connector:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
 
-    credentials = _decrypt_connector_credentials(connector.credentials)
-    test_connector = _get_connector_instance(
-        connector.platform,
-        connector.connector_id,
-        connector.tenant_id,
-        credentials,
-        connector.webhook_secret,
-        connector.settings or {},
-    )
-
-    # Aircall credential check via a small REST request.
-    if connector.platform == "aircall":
-        api_key = credentials.get("api_key") or ""
-        if not api_key:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing api_key in connector credentials")
-        headers = {"Authorization": f"Bearer {api_key}"}
-        resp = await anyio.to_thread.run_sync(
-            functools.partial(
-                requests.get,
-                "https://api.aircall.io/v1/users",
-                params={"per_page": 1, "page": 1},
-                headers=headers,
-                timeout=15,
-            )
-        )
-        if resp.status_code >= 400:
-            raise HTTPException(status_code=resp.status_code, detail="Aircall credentials test failed")
-
-    # Amazon Connect test: minimal call to ensure AWS credentials work.
-    if connector.platform == "amazon_connect":
-        # boto3 client creation + list_users call.
-        # We intentionally don't validate deeper fields in the scaffold.
-        # (This may fail without AWS network access / credentials.)
-        access_key_id = credentials.get("access_key_id") or ""
-        secret_access_key = credentials.get("secret_access_key") or ""
-        region = credentials.get("region") or "us-east-1"
-        instance_id = credentials.get("instance_id") or credentials.get("instanceId")
-        if not instance_id:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing instance_id/instanceId")
-        import boto3
-
-        connect = boto3.client(
-            "connect",
-            aws_access_key_id=access_key_id,
-            aws_secret_access_key=secret_access_key,
-            region_name=region,
-        )
-        await anyio.to_thread.run_sync(functools.partial(connect.list_users, InstanceId=instance_id, MaxResults=5))
-
-    # If we got here, creds are usable.
+    await _check_credentials(connector.platform, _decrypt_connector_credentials(connector.credentials))
     return {"status": "ok", "platform": connector.platform}
 
 

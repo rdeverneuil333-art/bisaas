@@ -332,3 +332,53 @@ async def test_connector_responses_never_include_credentials(client, org):
     for url in ("/api/v1/connectors", f"/api/v1/connectors/{cid}", f"/api/v1/connectors/{cid}/status"):
         body = (await client.get(url, headers=h)).text
         assert "s3cret" not in body and "credentials" not in body and '"w"' not in body
+
+
+@pytest.mark.parametrize("platform", ["five9", "zendesk", "freshdesk", "dialpad", "genesys"])
+async def test_unbuilt_connector_platforms_are_rejected(client, org, platform):
+    h = org["headers"]
+    create = await client.post("/api/v1/connectors", json={"platform": platform, "credentials": {}}, headers=h)
+    check = await client.post("/api/v1/connectors/test", json={"platform": platform, "credentials": {}}, headers=h)
+    assert (create.status_code, check.status_code) == (422, 422)
+
+
+async def test_credentials_can_be_checked_without_saving_a_connector(client, org, test_db):
+    from sqlalchemy import func, select
+
+    h = org["headers"]
+    before = (await test_db.execute(select(func.count()).select_from(Connector))).scalar_one()
+    res = await client.post(
+        "/api/v1/connectors/test",
+        json={"platform": "amazon_connect", "credentials": {"access_key_id": "AKIA", "region": "eu-west-2"}},
+        headers=h,
+    )
+    assert res.status_code == 400
+    assert res.json()["detail"] == "Missing Amazon Connect credentials: secret_access_key, instance_id"
+    after = (await test_db.execute(select(func.count()).select_from(Connector))).scalar_one()
+    assert after == before
+
+
+async def test_failed_provider_check_is_400_not_401(client, org, monkeypatch):
+    # A 401 from our API would make the web app treat it as an expired session and sign out.
+    import requests
+
+    class Resp:
+        status_code = 401
+
+    monkeypatch.setattr(requests, "get", lambda *a, **k: Resp())
+    res = await client.post(
+        "/api/v1/connectors/test", json={"platform": "aircall", "credentials": {"api_key": "bad"}}, headers=org["headers"]
+    )
+    assert res.status_code == 400
+    assert res.json()["detail"] == "Aircall credentials test failed"
+
+
+@pytest.mark.parametrize("role", ["viewer", "analyst"])
+async def test_only_admins_can_check_new_credentials(client, factory, org, role):
+    user = await factory.user(org["tenant"], role=role)
+    res = await client.post(
+        "/api/v1/connectors/test",
+        json={"platform": "aircall", "credentials": {"api_key": "x"}},
+        headers=await factory.auth(user),
+    )
+    assert res.status_code == 403
