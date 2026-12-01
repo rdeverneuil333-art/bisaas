@@ -134,6 +134,9 @@ async def amazon_connect_webhook(connector_id: str, request: Request) -> dict:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook signature")
 
     interaction = await _parse_and_normalise(connector, request)
+    if interaction.ignored:
+        # Supervisor monitoring and disconnect-flow contacts are not customer contacts.
+        return {"status": "ignored"}
 
     settings = get_settings()
     engine = create_engine_from_settings(settings)

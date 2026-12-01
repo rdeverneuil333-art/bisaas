@@ -103,19 +103,27 @@ async def _backfill(client, org):
 
 
 async def test_backfill_saves_describe_contact_records(client, org, test_db, monkeypatch):
-    fake = FakeConnect({"c-1": _contact("c-1"), "c-2": _contact("c-2", DisconnectReason="CUSTOMER_DISCONNECT")})
+    fake = FakeConnect(
+        {
+            "c-1": _contact("c-1"),
+            # Customer hangs up after the agent conversation: not abandoned (AWS sets CUSTOMER_DISCONNECT anyway).
+            "c-2": _contact("c-2", DisconnectReason="CUSTOMER_DISCONNECT"),
+            # Customer hangs up in queue, never connected to an agent: abandoned.
+            "c-3": _contact("c-3", DisconnectReason="CUSTOMER_DISCONNECT", AgentInfo=None),
+        }
+    )
     _use(monkeypatch, fake)
 
     res = await _backfill(client, org)
 
     assert res.status_code == 200, res.text
-    assert res.json() == {"status": "ok", "processed": 2}
+    assert res.json() == {"status": "ok", "processed": 3}
     assert len(fake.search_calls) == 2 and fake.search_calls[1]["NextToken"] == "page-2"
     rows = {
         r.external_id: r
         for r in (await test_db.execute(select(Interaction).where(Interaction.tenant_id == org["tenant"].tenant_id))).scalars()
     }
-    assert set(rows) == {"c-1", "c-2"}
+    assert set(rows) == {"c-1", "c-2", "c-3"}
     row = rows["c-1"]
     assert row.platform == "amazon_connect"
     assert row.direction == "inbound" and row.channel == "voice"
@@ -129,7 +137,11 @@ async def test_backfill_saves_describe_contact_records(client, org, test_db, mon
     assert row.wrap_time_seconds == 45
     assert row.recording_url == "connect-bucket/recordings/c-1.wav"
     assert row.abandoned is False
-    assert rows["c-2"].abandoned is True
+    # ConnectedToAgentTimestamp (SQLite returns naive UTC).
+    assert row.answered_at.replace(tzinfo=timezone.utc) == T0 + timedelta(seconds=40)
+    assert rows["c-2"].abandoned is False
+    assert rows["c-3"].abandoned is True and rows["c-3"].answered_at is None
+    assert rows["c-3"].queue_time_seconds == 330  # enqueue to disconnect
 
     connector = await test_db.get(Connector, org["connector"].connector_id, populate_existing=True)
     assert connector.sync_status == "ok"

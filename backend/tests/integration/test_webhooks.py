@@ -348,3 +348,49 @@ async def test_amazon_connector_without_secret_rejects_everything(client, factor
     body = _amazon_body()
     assert (await _post_amazon(client, connector.connector_id, body, _sign("", body))).status_code == 401
     assert await _count(test_db) == 0
+
+
+# Audit P1-1 / P2-2: abandon semantics and out-of-order events (Amazon Connect contact records).
+
+
+async def test_customer_hanging_up_after_talking_to_an_agent_is_not_abandoned(client, test_db, amazon, recompute_calls):
+    # AWS sets CUSTOMER_DISCONNECT whenever the customer hangs up, even after talking to an agent.
+    _, connector = amazon
+    body = _amazon_body(contact_id="c-5005", DisconnectReason="CUSTOMER_DISCONNECT")
+    assert (await _post_amazon(client, connector.connector_id, body, _sign(AMAZON_SECRET, body))).status_code == 200
+    row = (await test_db.execute(select(Interaction).where(Interaction.external_id == "c-5005"))).scalar_one()
+    assert row.abandoned is False
+    assert row.answered_at is not None
+    assert recompute_calls[0]["new_interaction"]["abandoned"] is False
+
+
+async def test_customer_hanging_up_in_queue_is_abandoned(client, test_db, amazon, recompute_calls):
+    _, connector = amazon
+    body = _amazon_body(contact_id="c-5006", DisconnectReason="CUSTOMER_DISCONNECT", Agent=None)
+    assert (await _post_amazon(client, connector.connector_id, body, _sign(AMAZON_SECRET, body))).status_code == 200
+    row = (await test_db.execute(select(Interaction).where(Interaction.external_id == "c-5006"))).scalar_one()
+    assert row.abandoned is True
+    assert row.answered_at is None
+    assert recompute_calls[0]["new_interaction"]["abandoned"] is True
+
+
+async def test_late_progress_event_does_not_undo_abandoned(client, test_db, amazon, recompute_calls):
+    _, connector = amazon
+    disconnected = _amazon_body(event="ContactDisconnected", contact_id="c-5007", Agent=None)
+    connected = _amazon_body(event="ContactConnected", contact_id="c-5007", Agent=None)
+    for body in (disconnected, connected):
+        assert (await _post_amazon(client, connector.connector_id, body, _sign(AMAZON_SECRET, body))).status_code == 200
+    row = (await test_db.execute(select(Interaction).where(Interaction.external_id == "c-5007"))).scalar_one()
+    await test_db.refresh(row)
+    assert row.abandoned is True
+    assert row.raw_payload["event"] == "ContactDisconnected"
+
+
+async def test_supervisor_monitor_contact_is_ignored(client, test_db, amazon, recompute_calls):
+    _, connector = amazon
+    body = _amazon_body(contact_id="c-5008", InitiationMethod="MONITOR")
+    res = await _post_amazon(client, connector.connector_id, body, _sign(AMAZON_SECRET, body))
+    assert res.status_code == 200 and res.json() == {"status": "ignored"}
+    assert await _count(test_db, external_id="c-5008") == 0
+
+
