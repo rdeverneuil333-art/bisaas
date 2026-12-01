@@ -22,9 +22,9 @@ git push origin main:backup/current-build
 
 ## CI
 
-GitHub Actions runs on push/PR to `main` and `backup/current-build`:
-- Backend integration tests
-- Frontend production build
+GitHub Actions runs on every pull request, on pushes to `main`, `backup/current-build` and `cursor/config-version-control`, and on manual dispatch:
+- Backend test suite (unit and integration, `pytest` from `backend/`, config in `backend/pytest.ini`)
+- Frontend type check (`tsc --noEmit`) and production build
 
 ## In-app config versioning
 
