@@ -58,6 +58,15 @@ async def test_db() -> AsyncSession:
         yield session
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    # The slowapi limiter uses in-memory storage on the module-level app, so counts
+    # would otherwise leak between tests and trip the 60/minute default limit.
+    fastapi_app.state.limiter.reset()
+    yield
+    fastapi_app.state.limiter.reset()
+
+
 @pytest.fixture(scope="function")
 def fake_redis():
     return fakeredis.aioredis.FakeRedis()
@@ -76,7 +85,7 @@ async def client(test_db, fake_redis):
     fastapi_app.dependency_overrides[get_redis_dep] = override_get_redis
 
     async with httpx.AsyncClient(
-        app=fastapi_app,
+        transport=httpx.ASGITransport(app=fastapi_app),
         base_url="http://test",
     ) as ac:
         yield ac
@@ -317,3 +326,175 @@ async def seeded_tenant(test_db):
         "queue_external_id": queue_external_id,
     }
 
+
+
+# ---------------------------------------------------------------------------
+# Generic data factory used by the isolation / webhook / export / admin tests.
+# ---------------------------------------------------------------------------
+
+TEST_PASSWORD = "TestPassword123!"
+
+
+class DataFactory:
+    """Small helper that inserts rows into the test DB and logs users in."""
+
+    def __init__(self, session: AsyncSession, client: httpx.AsyncClient | None = None):
+        self.session = session
+        self.client = client
+        self._seq = 0
+
+    def _next(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    async def tenant(self, name: str | None = None, **kw) -> Tenant:
+        n = self._next()
+        t = Tenant(
+            tenant_id=uuid.uuid4(),
+            name=name or f"Tenant {n}",
+            slug=f"tenant-{uuid.uuid4().hex[:8]}",
+            plan_tier="starter",
+            is_active=True,
+            settings={},
+            **kw,
+        )
+        self.session.add(t)
+        await self.session.commit()
+        return t
+
+    async def connector(self, tenant: Tenant, platform: str = "aircall", **kw) -> Connector:
+        c = Connector(
+            connector_id=uuid.uuid4(),
+            tenant_id=tenant.tenant_id,
+            platform=platform,
+            display_name=platform,
+            credentials=kw.pop("credentials", {}),
+            webhook_secret=kw.pop("webhook_secret", None),
+            is_active=kw.pop("is_active", True),
+            settings={},
+            **kw,
+        )
+        self.session.add(c)
+        await self.session.commit()
+        return c
+
+    async def user(self, tenant: Tenant, role: str = "analyst", bu_ids=None, **kw) -> User:
+        n = self._next()
+        u = User(
+            user_id=uuid.uuid4(),
+            tenant_id=tenant.tenant_id,
+            email=kw.pop("email", f"user{n}-{uuid.uuid4().hex[:6]}@example.com"),
+            hashed_password=hash_password(TEST_PASSWORD),
+            full_name=kw.pop("full_name", f"User {n}"),
+            role=role,
+            is_active=kw.pop("is_active", True),
+            bu_ids=[str(b) for b in (bu_ids or [])],
+            **kw,
+        )
+        self.session.add(u)
+        await self.session.commit()
+        return u
+
+    async def bu(self, tenant: Tenant, name: str, parent=None, is_active: bool = True):
+        from app.db.models import BusinessUnit
+
+        b = BusinessUnit(
+            bu_id=uuid.uuid4(),
+            tenant_id=tenant.tenant_id,
+            name=name,
+            parent_bu_id=parent.bu_id if parent is not None else None,
+            is_active=is_active,
+        )
+        self.session.add(b)
+        await self.session.commit()
+        return b
+
+    async def agent(self, tenant: Tenant, connector: Connector, external_id: str, bu=None, name=None):
+        from app.db.models import Agent
+
+        a = Agent(
+            tenant_id=tenant.tenant_id,
+            connector_id=connector.connector_id,
+            external_id=external_id,
+            agent_id=external_id,
+            bu_id=bu.bu_id if bu is not None else None,
+            name=name or external_id,
+            is_active=True,
+            skills={},
+        )
+        self.session.add(a)
+        await self.session.commit()
+        return a
+
+    async def queue(self, tenant: Tenant, connector: Connector, external_id: str, bu=None, name=None):
+        q = Queue(
+            tenant_id=tenant.tenant_id,
+            connector_id=connector.connector_id,
+            external_id=external_id,
+            queue_id=external_id,
+            bu_id=bu.bu_id if bu is not None else None,
+            name=name or external_id,
+            channel="voice",
+            sla_target_seconds=20,
+            sla_target_percent=80.0,
+        )
+        self.session.add(q)
+        await self.session.commit()
+        return q
+
+    async def interaction(self, tenant: Tenant, connector: Connector, **kw) -> Interaction:
+        import datetime as _dt
+
+        n = self._next()
+        started = kw.pop("started_at", _dt.datetime(2026, 3, 23, 10, 0, tzinfo=_dt.timezone.utc))
+        defaults = dict(
+            interaction_id=uuid.uuid4(),
+            tenant_id=tenant.tenant_id,
+            connector_id=connector.connector_id,
+            external_id=f"ext-{n}-{uuid.uuid4().hex[:6]}",
+            platform=connector.platform,
+            direction="inbound",
+            channel="voice",
+            agent_id=None,
+            agent_name=None,
+            queue_id=None,
+            queue_name=None,
+            started_at=started,
+            answered_at=started + _dt.timedelta(seconds=10),
+            ended_at=started + _dt.timedelta(minutes=5),
+            duration_seconds=300,
+            talk_time_seconds=280,
+            hold_time_seconds=0,
+            queue_time_seconds=10,
+            wrap_time_seconds=0,
+            ring_time_seconds=0,
+            transfer_count=0,
+            transferred=False,
+            abandoned=False,
+            voicemail=False,
+            tags=[],
+            csat_score=4.0,
+            nps_score=9,
+            fcr=True,
+            repeat_contact=False,
+            raw_payload={},
+        )
+        defaults.update(kw)
+        i = Interaction(**defaults)
+        self.session.add(i)
+        await self.session.commit()
+        return i
+
+    async def token(self, user: User) -> str:
+        assert self.client is not None, "factory was built without a client"
+        res = await self.client.post("/api/v1/auth/login", json={"email": user.email, "password": TEST_PASSWORD})
+        assert res.status_code == 200, res.text
+        return res.json()["access_token"]
+
+    async def auth(self, user: User) -> dict:
+        return {"Authorization": f"Bearer {await self.token(user)}"}
+
+
+@pytest.fixture(scope="function")
+async def factory(test_db, client) -> DataFactory:
+    return DataFactory(test_db, client)
