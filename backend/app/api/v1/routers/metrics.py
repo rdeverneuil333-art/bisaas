@@ -191,6 +191,7 @@ async def trend(
         }.get(metric, "volume_trend"),
         user.tenant_id,
         filters,
+        user=user,
     )
     buckets = result.get("buckets", [])
     if result.get("grouped"):

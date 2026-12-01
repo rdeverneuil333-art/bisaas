@@ -40,14 +40,50 @@ def sync_redis(redis_server):
     return fakeredis.FakeRedis(server=redis_server)
 
 
+# Users the WebSocket's DB lookup should find (see ws_client). Reset per test.
+_DB_USERS: list[User] = []
+
+
 @pytest.fixture
 def ws_client(redis_server):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import StaticPool
+
+    from app.db.models import Base
+    from app.db.session import get_session as get_session_dep
+
+    _DB_USERS.clear()
+
+    async def override_get_session():
+        # Built inside the app's event loop (TestClient runs it in its own thread).
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+        async with factory() as session:
+            for u in _DB_USERS:
+                session.add(
+                    User(user_id=u.user_id, tenant_id=u.tenant_id, email=u.email, role=u.role,
+                         hashed_password="x", is_active=True)
+                )
+            await session.commit()
+            yield session
+        await engine.dispose()
+
+    fastapi_app.dependency_overrides[get_session_dep] = override_get_session
     # Not used as a context manager on purpose: that would run the startup hook and start APScheduler.
-    return TestClient(fastapi_app)
+    yield TestClient(fastapi_app)
+    fastapi_app.dependency_overrides.pop(get_session_dep, None)
+    _DB_USERS.clear()
 
 
-def _user(tenant_id=None, role="analyst") -> User:
-    return User(user_id=uuid.uuid4(), tenant_id=tenant_id or uuid.uuid4(), email="ws@example.com", role=role)
+def _user(tenant_id=None, role="analyst", *, in_db=True) -> User:
+    user = User(
+        user_id=uuid.uuid4(), tenant_id=tenant_id or uuid.uuid4(), email=f"ws-{uuid.uuid4().hex[:8]}@example.com", role=role
+    )
+    if in_db:
+        _DB_USERS.append(user)
+    return user
 
 
 def _access_token(user: User) -> str:
@@ -183,11 +219,6 @@ def test_non_json_message_is_wrapped(ws_client, sync_redis):
     assert msg["payload"] == {"raw": "plain text"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: the WebSocket only verifies the JWT signature; it accepts refresh tokens (30-day lifetime) and "
-    "pre_auth tokens because the 'type' claim is not checked.",
-)
 def test_refresh_token_is_rejected_on_websocket(ws_client):
     token = create_refresh_token(_user())[0]
     with ws_client.websocket_connect(f"{WS_URL}?token={token}") as ws:
@@ -196,14 +227,8 @@ def test_refresh_token_is_rejected_on_websocket(ws_client):
     assert exc.value.code == 1008
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: the WebSocket never looks the user up, so tokens of deleted/deactivated users (or users that "
-    "never existed in the DB) still receive the tenant's live feed.",
-)
 def test_unknown_user_is_rejected_on_websocket(ws_client):
-    # _user() is never written to the DB.
-    with ws_client.websocket_connect(f"{WS_URL}?token={_access_token(_user())}") as ws:
+    with ws_client.websocket_connect(f"{WS_URL}?token={_access_token(_user(in_db=False))}") as ws:
         with pytest.raises(WebSocketDisconnect) as exc:
             ws.receive_json()
     assert exc.value.code == 1008

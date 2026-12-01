@@ -162,11 +162,6 @@ async def test_export_unauthenticated_is_401(client, export_ctx):
     assert (await client.get(f"/api/v1/reports/{rid}/export", params={"format": "csv"})).status_code == 401
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: Content-Disposition is built as 'filename=<report name>_<id>.<ext>' without quoting/encoding; "
-    "a name with characters outside latin-1 (e.g. emoji, CJK) makes the export fail with 500.",
-)
 async def test_export_with_non_latin1_report_name(client, export_ctx):
     h = export_ctx["headers"]
     rid = await _create(client, h, name="Daily 📞 report")
@@ -174,11 +169,6 @@ async def test_export_with_non_latin1_report_name(client, export_ctx):
     assert res.status_code == 200
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: the filename in Content-Disposition is unquoted, so a report name containing ';' truncates the "
-    "downloaded filename (RFC 6266 requires a quoted-string or filename*).",
-)
 async def test_export_filename_is_quoted(client, export_ctx):
     from email.message import Message
 
@@ -190,12 +180,6 @@ async def test_export_filename_is_quoted(client, export_ctx):
     assert msg.get_filename() == f"Sales; Q1_{rid}.csv"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SECURITY BUG: the report name is interpolated into the PDF HTML without escaping and WeasyPrint "
-    "fetches any URL it references, so any analyst can make the server issue HTTP requests (SSRF) by naming a "
-    "report '<img src=\"http://internal-host/...\">'.",
-)
 async def test_pdf_export_does_not_fetch_urls_from_report_name(client, export_ctx):
     srv = socket.socket()
     srv.bind(("127.0.0.1", 0))

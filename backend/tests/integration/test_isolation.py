@@ -246,11 +246,6 @@ async def test_deactivated_user_token_is_rejected(client, factory, two_tenants, 
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: get_current_user does not check the JWT 'type' claim, so the 5-minute pre_auth token issued "
-    "after the password step (before the MFA code) works as a full access token. MFA can be bypassed.",
-)
 async def test_pre_auth_token_cannot_be_used_as_access_token(client, factory, two_tenants, test_db):
     user = two_tenants["a"]["analyst"]
     user.mfa_enabled = True
@@ -263,11 +258,6 @@ async def test_pre_auth_token_cannot_be_used_as_access_token(client, factory, tw
     assert res.status_code == 401
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: get_current_user does not check the JWT 'type' claim, so a 30-day refresh token is accepted as a "
-    "bearer token, and keeps working after /auth/logout revokes it in Redis.",
-)
 async def test_refresh_token_cannot_be_used_as_access_token_after_logout(client, two_tenants):
     user = two_tenants["a"]["analyst"]
     login = (await client.post("/api/v1/auth/login", json={"email": user.email, "password": "TestPassword123!"})).json()
@@ -405,10 +395,6 @@ async def test_bu_filter_on_report_run(client, factory, bu_tenant):
     assert {r["agent_id"] for r in data} == NORTH_AGENTS
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: /metrics/trend calls MetricsEngine.compute without user=, so BU restrictions are not applied.",
-)
 async def test_bu_filter_on_trend(client, factory, bu_tenant):
     headers = await factory.auth(bu_tenant["north_user"])
     trend = (

@@ -10,12 +10,17 @@ from pydantic import BaseModel
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import require_roles
 from app.db.session import get_session
 
 from app.tenancy.context import TenantContext
 from app.tenancy.dependencies import tenant_required
 
 router = APIRouter(prefix="/connectors", tags=["connectors"])
+
+# Creating, editing, deactivating, testing and syncing connectors changes tenant-wide
+# configuration (credentials, webhook secrets), so it is limited to admins.
+_admin_only = [Depends(require_roles("admin"))]
 
 
 @router.get("")
@@ -100,7 +105,7 @@ def _get_connector_instance(platform: str, connector_id: uuidlib.UUID, tenant_id
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported connector platform: {platform}")
 
 
-@router.post("")
+@router.post("", dependencies=_admin_only)
 async def create_connector(
     body: ConnectorCreateRequest,
     tenant: TenantContext = Depends(tenant_required),
@@ -164,7 +169,7 @@ async def get_connector(
     }
 
 
-@router.put("/{connector_id}")
+@router.put("/{connector_id}", dependencies=_admin_only)
 async def update_connector(
     connector_id: str,
     body: ConnectorUpdateRequest,
@@ -189,7 +194,7 @@ async def update_connector(
     return {"status": "ok"}
 
 
-@router.delete("/{connector_id}")
+@router.delete("/{connector_id}", dependencies=_admin_only)
 async def deactivate_connector(
     connector_id: str,
     tenant: TenantContext = Depends(tenant_required),
@@ -235,7 +240,7 @@ async def connector_status(
     }
 
 
-@router.post("/{connector_id}/test")
+@router.post("/{connector_id}/test", dependencies=_admin_only)
 async def test_connector_credentials(
     connector_id: str,
     tenant: TenantContext = Depends(tenant_required),
@@ -308,7 +313,7 @@ async def test_connector_credentials(
     return {"status": "ok", "platform": connector.platform}
 
 
-@router.post("/{connector_id}/sync")
+@router.post("/{connector_id}/sync", dependencies=_admin_only)
 async def sync_connector_agents_queues(
     connector_id: str,
     tenant: TenantContext = Depends(tenant_required),
@@ -363,7 +368,7 @@ async def sync_connector_agents_queues(
         raise HTTPException(status_code=500, detail="Connector sync failed")
 
 
-@router.post("/{connector_id}/backfill")
+@router.post("/{connector_id}/backfill", dependencies=_admin_only)
 async def backfill_connector_history(
     connector_id: str,
     body: ConnectorBackfillRequest,

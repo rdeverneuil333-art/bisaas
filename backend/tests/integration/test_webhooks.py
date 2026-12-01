@@ -253,11 +253,6 @@ async def test_disposition_from_other_tenant_is_not_linked(client, factory, test
     assert row.disposition_id is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: save_interaction upserts every column, so a later partial event (e.g. call.answered delivered "
-    "after call.ended) overwrites ended_at/duration with NULL and the call looks active again.",
-)
 async def test_late_partial_event_does_not_erase_final_data(client, test_db, aircall, recompute_calls):
     _, connector = aircall
     ended = _aircall_body(event="call.ended", call_id=7007)
@@ -270,11 +265,6 @@ async def test_late_partial_event_does_not_erase_final_data(client, test_db, air
     assert row.duration_seconds == 310
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Deactivated connectors (DELETE /connectors/{id} sets is_active=False) still accept and store "
-    "webhook data. Needs a product decision; expected here: reject.",
-)
 async def test_deactivated_connector_rejects_webhooks(client, factory, test_db, recompute_calls):
     tenant = await factory.tenant()
     connector = await factory.connector(
@@ -289,11 +279,6 @@ async def test_deactivated_connector_rejects_webhooks(client, factory, test_db, 
     assert await _count(test_db, external_id="8008") == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: a correctly signed payload without a call id raises ValueError and returns 500 (provider will "
-    "keep retrying). Expected 4xx.",
-)
 async def test_signed_payload_without_call_id_returns_4xx(client, aircall, recompute_calls):
     _, connector = aircall
     body = json.dumps({"event": "call.ended", "payload": {"direction": "inbound"}}).encode()
@@ -301,7 +286,6 @@ async def test_signed_payload_without_call_id_returns_4xx(client, aircall, recom
     assert 400 <= res.status_code < 500
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: a non-UUID connector id in the URL raises ValueError and returns 500.")
 async def test_malformed_connector_id_returns_4xx(client, recompute_calls):
     body = _aircall_body()
     res = await _post_aircall(client, "not-a-uuid", body, _sign(AIRCALL_TOKEN, body))

@@ -5,11 +5,14 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.security import decode_jwt_rs256
-from app.db.session import create_redis_from_settings
+from app.db.models import User as UserModel
+from app.db.session import create_redis_from_settings, get_session
 from app.services.realtime_service import RealtimeService
 
 ws_router = APIRouter(tags=["ws"])
@@ -34,7 +37,7 @@ def _normalize_snapshot(raw: dict) -> dict:
 
 
 @ws_router.websocket("/ws/live")
-async def live_ws(websocket: WebSocket) -> None:
+async def live_ws(websocket: WebSocket, session: AsyncSession = Depends(get_session)) -> None:
     await websocket.accept()
 
     token = websocket.query_params.get("token")
@@ -45,11 +48,28 @@ async def live_ws(websocket: WebSocket) -> None:
     settings = get_settings()
     try:
         payload = decode_jwt_rs256(token, settings=settings)
-        tenant_raw = payload.get("tenant_id") or payload.get("tid") or payload.get("tenant")
-        tenant_id = uuid.UUID(str(tenant_raw))
+        # Same rules as get_current_user: access tokens only, for an existing active user.
+        if payload.get("type") != "access":
+            raise ValueError("Not an access token")
+        user_id = uuid.UUID(str(payload.get("sub")))
+        tenant_id = uuid.UUID(str(payload.get("tenant_id")))
+        user = (
+            await session.execute(
+                select(UserModel.user_id).where(
+                    UserModel.user_id == user_id,
+                    UserModel.tenant_id == tenant_id,
+                    UserModel.is_active.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if user is None:
+            raise ValueError("Unknown or inactive user")
     except Exception:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
+    finally:
+        # Release the DB connection; the socket may stay open for hours.
+        await session.close()
 
     redis = await create_redis_from_settings(settings)
     realtime = RealtimeService(redis)

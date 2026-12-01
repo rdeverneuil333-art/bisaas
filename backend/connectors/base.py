@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -159,7 +159,19 @@ class BaseConnector(abc.ABC):
             ins = sqlite_insert(Interaction).values(**data)
 
         index_elements = ["tenant_id", "external_id", "platform"]
-        stmt = ins.on_conflict_do_update(index_elements=index_elements, set_=data)
+        # Events for one call can arrive out of order (e.g. call.answered after call.ended), and
+        # partial events carry NULL for fields they don't know. Keep the stored value in that case
+        # so a late partial event cannot erase final data such as ended_at or duration.
+        table = Interaction.__table__
+        set_ = {
+            key: (
+                value
+                if key in index_elements or key in ("tags", "raw_payload")
+                else func.coalesce(getattr(ins.excluded, key), table.c[key])
+            )
+            for key, value in data.items()
+        }
+        stmt = ins.on_conflict_do_update(index_elements=index_elements, set_=set_)
         await db.execute(stmt)
 
         # Fetch interaction_id (stable identifier for realtime messages).

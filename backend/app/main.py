@@ -96,6 +96,12 @@ def create_app() -> FastAPI:
     # Rate limiting (keyed by JWT user id when possible)
     limiter = Limiter(key_func=_rate_limit_key, default_limits=["60/minute"])
     app.state.limiter = limiter
+    # Provider webhooks are HMAC-authenticated machine traffic from a few provider IPs; the
+    # per-user 60/min default would drop real call events on any busy connector.
+    from app.api.v1.routers import webhooks as webhooks_router
+
+    limiter.exempt(webhooks_router.aircall_webhook)
+    limiter.exempt(webhooks_router.amazon_connect_webhook)
     app.add_middleware(SlowAPIMiddleware)
 
     @app.exception_handler(RateLimitExceeded)

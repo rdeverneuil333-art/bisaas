@@ -20,7 +20,12 @@ from app.services.config_version_service import (
     record_report_revision,
 )
 from app.services.report_drilldown import get_report_drilldown
-from app.services.report_service import export_report, list_report_templates, run_report_with_chart
+from app.services.report_service import (
+    content_disposition_attachment,
+    export_report,
+    list_report_templates,
+    run_report_with_chart,
+)
 from app.metrics.compatibility import validate_report_selection
 
 
@@ -326,5 +331,9 @@ async def export_report_endpoint(
     content_iterable, media_type, headers = await export_report(
         report, user.tenant_id, session, format=format, user=user
     )
-    return StreamingResponse(content_iterable, media_type=media_type, headers=headers | {"Content-Disposition": f"attachment; filename={filename}"})
+    return StreamingResponse(
+        content_iterable,
+        media_type=media_type,
+        headers=headers | {"Content-Disposition": content_disposition_attachment(filename)},
+    )
 

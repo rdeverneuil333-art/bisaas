@@ -168,6 +168,10 @@ async def get_current_user(token: str = Depends(oauth2_scheme), session=Depends(
     settings = get_settings()
     try:
         payload = decode_jwt_rs256(token, settings=settings)
+        # Only access tokens authenticate API calls. Refresh and pre-auth (MFA pending)
+        # tokens are signed with the same key and must be rejected here.
+        if payload.get("type") != "access":
+            raise ValueError("Not an access token")
         user_id_raw = payload.get("sub")
         tenant_id_raw = payload.get("tenant_id")
         if user_id_raw is None or tenant_id_raw is None:
