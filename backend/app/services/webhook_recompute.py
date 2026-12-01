@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 from datetime import datetime, time, timezone
+import hashlib
+import json
 import uuid
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Set
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Integer, and_, delete, func, select, case, text
+from sqlalchemy import Integer, and_, delete, exists, func, select, case, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.session import create_engine_from_settings, create_redis_from_settings
 from app.db.session import create_session_factory
 from app.db.models import Agent, Interaction, MetricsCache, Queue, Tenant
+from app.services.bu_access_service import BUAccessService
 from app.services.metrics_engine import MetricFilters, MetricsEngine
 from app.services.realtime_service import RealtimeService
 
@@ -65,6 +68,24 @@ def _queue_join() -> Any:
     )
 
 
+def _ix_scope(tenant_id: uuid.UUID, allowed_bu_ids: Optional[Set[uuid.UUID]]) -> tuple:
+    """WHERE conditions limiting Interaction rows to the tenant and, for BU-restricted
+    viewers, to interactions handled by an agent in an allowed BU. Same rule as
+    BUAccessService.apply_bu_filter, so live numbers match reports and metrics."""
+    conds: tuple = (Interaction.tenant_id == tenant_id,)
+    if allowed_bu_ids is None:
+        return conds
+    agent_in_bu = exists(
+        select(1).select_from(Agent).where(
+            Agent.tenant_id == Interaction.tenant_id,
+            Agent.connector_id == Interaction.connector_id,
+            Agent.external_id == Interaction.agent_id,
+            Agent.bu_id.in_(list(allowed_bu_ids)),
+        )
+    )
+    return conds + (Interaction.agent_id.isnot(None), agent_in_bu)
+
+
 def _feed_row_from_interaction(row: Interaction) -> Dict[str, Any]:
     in_progress = row.ended_at is None and not row.abandoned
     duration = row.duration_seconds or 0
@@ -108,6 +129,8 @@ def build_new_interaction_event_payload(
     started_at = getattr(interaction, "started_at", None)
     return {
         "interaction_id": str(interaction_id),
+        # Used by /ws/live to forward the event only to viewers allowed to see this agent's BU.
+        "agent_id": getattr(interaction, "agent_id", None),
         "agent_name": getattr(interaction, "agent_name", None),
         "queue_name": getattr(interaction, "queue_name", None),
         "channel": getattr(interaction, "channel", None),
@@ -150,12 +173,15 @@ async def _build_agents_presence(
     tenant_id: uuid.UUID,
     *,
     agent_cap: int | None,
+    allowed_bu_ids: Optional[Set[uuid.UUID]] = None,
 ) -> List[Dict[str, Any]]:
     agents_stmt = (
         select(Agent.external_id, Agent.name, Agent.team_name)
         .where(Agent.tenant_id == tenant_id, Agent.is_active.is_(True))
         .order_by(Agent.name.asc())
     )
+    if allowed_bu_ids is not None:
+        agents_stmt = agents_stmt.where(Agent.bu_id.in_(list(allowed_bu_ids)))
     agents = (await session.execute(agents_stmt)).all()
     if agent_cap is not None:
         agents = agents[: max(1, agent_cap)]
@@ -163,7 +189,7 @@ async def _build_agents_presence(
     on_call_stmt = (
         select(Interaction.agent_id)
         .where(
-            Interaction.tenant_id == tenant_id,
+            *_ix_scope(tenant_id, allowed_bu_ids),
             Interaction.started_at >= func.now() - text("interval '5 minutes'"),
             _on_call_sql(),
             Interaction.agent_id.isnot(None),
@@ -189,7 +215,7 @@ async def _build_agents_presence(
     acw_stmt = (
         select(Interaction.agent_id)
         .where(
-            Interaction.tenant_id == tenant_id,
+            *_ix_scope(tenant_id, allowed_bu_ids),
             Interaction.ended_at.isnot(None),
             Interaction.ended_at >= func.now() - text("interval '3 minutes'"),
             Interaction.wrap_time_seconds > 0,
@@ -233,6 +259,7 @@ async def _build_team_queue_breakdown(
     tenant_id: uuid.UUID,
     date_from: datetime,
     date_to: datetime,
+    allowed_bu_ids: Optional[Set[uuid.UUID]] = None,
 ) -> List[Dict[str, Any]]:
     queued_cond = _waiting_in_queue_sql()
     bridged_cond = _on_call_sql()
@@ -244,7 +271,7 @@ async def _build_team_queue_breakdown(
             func.sum(case((bridged_cond, 1), else_=0)).label("bridged"),
         )
         .where(
-            Interaction.tenant_id == tenant_id,
+            *_ix_scope(tenant_id, allowed_bu_ids),
             Interaction.started_at >= date_from,
             Interaction.started_at < date_to,
             Interaction.direction == "inbound",
@@ -270,6 +297,7 @@ async def _build_hourly_volume(
     date_from: datetime,
     date_to: datetime,
     tz_name: str,
+    allowed_bu_ids: Optional[Set[uuid.UUID]] = None,
 ) -> List[Dict[str, Any]]:
     dialect = session.bind.dialect.name
     if dialect == "postgresql":
@@ -280,7 +308,7 @@ async def _build_hourly_volume(
     stmt = (
         select(hour_expr, func.count().label("count"))
         .where(
-            Interaction.tenant_id == tenant_id,
+            *_ix_scope(tenant_id, allowed_bu_ids),
             Interaction.started_at >= date_from,
             Interaction.started_at < date_to,
         )
@@ -300,9 +328,10 @@ async def _build_hours_breakdown(
     tz_name: str,
     business_start: int,
     business_end: int,
+    allowed_bu_ids: Optional[Set[uuid.UUID]] = None,
 ) -> Dict[str, Any]:
     stmt = select(Interaction.started_at).where(
-        Interaction.tenant_id == tenant_id,
+        *_ix_scope(tenant_id, allowed_bu_ids),
         Interaction.started_at >= date_from,
         Interaction.started_at < date_to,
     )
@@ -347,6 +376,7 @@ async def _build_sla_bands(
     sla_percent: float,
     calls_offered: int,
     short_abandoned: int,
+    allowed_bu_ids: Optional[Set[uuid.UUID]] = None,
 ) -> Dict[str, Any]:
     sla_sec = _effective_sla_seconds(fallback_sla_seconds)
     borderline_cap = sla_sec + func.greatest(10, sla_sec / 2)
@@ -371,7 +401,7 @@ async def _build_sla_bands(
         Interaction.queue_time_seconds > borderline_cap,
     )
     base = (
-        Interaction.tenant_id == tenant_id,
+        *_ix_scope(tenant_id, allowed_bu_ids),
         Interaction.started_at >= date_from,
         Interaction.started_at < date_to,
     )
@@ -413,20 +443,25 @@ async def _build_live_snapshot(
     tenant_id: uuid.UUID,
     date_from: datetime,
     date_to: datetime,
+    *,
+    user: Any = None,
+    allowed_bu_ids: Optional[Set[uuid.UUID]] = None,
 ) -> Dict[str, Any]:
+    """Live dashboard snapshot. Tenant-wide by default; with ``user`` and ``allowed_bu_ids``
+    (a BU-restricted viewer) every figure is limited to that viewer's business units."""
     metrics_engine = MetricsEngine(session)
     filters = MetricFilters(date_from=date_from, date_to=date_to)
 
-    total_today = await metrics_engine.compute("total_interactions", tenant_id, filters)
-    abandon_rate_today = await metrics_engine.compute("abandon_rate", tenant_id, filters)
-    avg_handle_time_today = await metrics_engine.compute("avg_handle_time", tenant_id, filters)
-    sla_today = await metrics_engine.compute("service_level", tenant_id, filters)
+    total_today = await metrics_engine.compute("total_interactions", tenant_id, filters, user=user)
+    abandon_rate_today = await metrics_engine.compute("abandon_rate", tenant_id, filters, user=user)
+    avg_handle_time_today = await metrics_engine.compute("avg_handle_time", tenant_id, filters, user=user)
+    sla_today = await metrics_engine.compute("service_level", tenant_id, filters, user=user)
 
     active_stmt = (
         select(func.count())
         .select_from(Interaction)
         .where(
-            Interaction.tenant_id == tenant_id,
+            *_ix_scope(tenant_id, allowed_bu_ids),
             Interaction.started_at >= date_from,
             Interaction.started_at < date_to,
             Interaction.ended_at.is_(None),
@@ -499,7 +534,7 @@ async def _build_live_snapshot(
         .select_from(Interaction)
         .outerjoin(Queue, queue_join)
         .where(
-            Interaction.tenant_id == tenant_id,
+            *_ix_scope(tenant_id, allowed_bu_ids),
             Interaction.started_at >= date_from,
             Interaction.started_at < date_to,
             Interaction.queue_id.isnot(None),
@@ -528,7 +563,7 @@ async def _build_live_snapshot(
     feed_stmt = (
         select(Interaction)
         .where(
-            Interaction.tenant_id == tenant_id,
+            *_ix_scope(tenant_id, allowed_bu_ids),
             Interaction.started_at >= date_from,
             Interaction.started_at < date_to,
         )
@@ -549,7 +584,7 @@ async def _build_live_snapshot(
         agent_cap = None
 
     agents_presence = await _build_agents_presence(
-        session, tenant_id, agent_cap=agent_cap
+        session, tenant_id, agent_cap=agent_cap, allowed_bu_ids=allowed_bu_ids
     )
     agent_status_counts = _agent_status_counts(agents_presence)
     agents_enabled = len(agents_presence)
@@ -558,7 +593,7 @@ async def _build_live_snapshot(
     agents_in_acw_approx = agent_status_counts["acw"]
 
     today_filters = (
-        Interaction.tenant_id == tenant_id,
+        *_ix_scope(tenant_id, allowed_bu_ids),
         Interaction.started_at >= date_from,
         Interaction.started_at < date_to,
     )
@@ -637,11 +672,14 @@ async def _build_live_snapshot(
     queued_now = sum(int(q["waiting"]) for q in queues)
 
     team_queue_breakdown = await _build_team_queue_breakdown(
-        session, tenant_id, date_from, date_to
+        session, tenant_id, date_from, date_to, allowed_bu_ids=allowed_bu_ids
     )
-    hourly_volume = await _build_hourly_volume(session, tenant_id, date_from, date_to, tz_name)
+    hourly_volume = await _build_hourly_volume(
+        session, tenant_id, date_from, date_to, tz_name, allowed_bu_ids=allowed_bu_ids
+    )
     hours_breakdown = await _build_hours_breakdown(
-        session, tenant_id, date_from, date_to, tz_name, business_start, business_end
+        session, tenant_id, date_from, date_to, tz_name, business_start, business_end,
+        allowed_bu_ids=allowed_bu_ids,
     )
     sla_bands = await _build_sla_bands(
         session,
@@ -652,6 +690,7 @@ async def _build_live_snapshot(
         realtime_sla_percent,
         calls_offered,
         short_abandoned,
+        allowed_bu_ids=allowed_bu_ids,
     )
 
     return {
@@ -688,6 +727,66 @@ async def _build_live_snapshot(
         "sla_bands": sla_bands,
         "snapshot_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+def _bu_snapshot_key(tenant_id: uuid.UUID, allowed_bu_ids: Set[uuid.UUID]) -> str:
+    digest = hashlib.sha1(",".join(sorted(str(b) for b in allowed_bu_ids)).encode()).hexdigest()[:16]
+    return f"tenant:{tenant_id}:live:snapshot:bu:{digest}"
+
+
+async def allowed_live_bu_ids(session: AsyncSession, user: Any) -> Optional[Set[uuid.UUID]]:
+    """None for viewers who see the whole tenant; otherwise their BUs plus active descendants."""
+    bu = BUAccessService()
+    if bu.is_unrestricted(user):
+        return None
+    return await bu.expand_with_descendants(session, tenant_id=user.tenant_id, bu_ids=bu.get_user_bu_ids(user))
+
+
+async def get_live_snapshot_for_user(session: AsyncSession, redis: Any, user: Any) -> Dict[str, Any]:
+    """The live snapshot this user may see.
+
+    Unrestricted users get the tenant snapshot as published. BU-restricted users get a snapshot
+    built from their BUs only; it is cached in Redis per BU set and rebuilt whenever the tenant
+    snapshot changes, so N restricted viewers of the same BUs cost one rebuild per update.
+    """
+    realtime = RealtimeService(redis)
+    tenant_snapshot = await realtime.get_live_snapshot(user.tenant_id)
+    allowed = await allowed_live_bu_ids(session, user)
+    if allowed is None:
+        return tenant_snapshot
+
+    source = tenant_snapshot.get("snapshot_at") if tenant_snapshot else None
+    key = _bu_snapshot_key(user.tenant_id, allowed)
+    cached_raw = await redis.get(key)
+    if cached_raw:
+        cached = json.loads(cached_raw.decode("utf-8") if isinstance(cached_raw, bytes) else cached_raw)
+        if cached.get("source_snapshot_at") == source:
+            return cached["snapshot"]
+
+    date_from, date_to = await _tenant_day_bounds(session, user.tenant_id, datetime.now(timezone.utc))
+    snapshot = await _build_live_snapshot(
+        session, user.tenant_id, date_from, date_to, user=user, allowed_bu_ids=allowed
+    )
+    # Without a tenant snapshot to key on, keep the scoped one only briefly.
+    await redis.set(
+        key,
+        json.dumps({"source_snapshot_at": source, "snapshot": snapshot}, default=str),
+        ex=300 if source else 15,
+    )
+    return snapshot
+
+
+async def agent_in_bus(session: AsyncSession, tenant_id: uuid.UUID, agent_external_id: Any, allowed_bu_ids: Set[uuid.UUID]) -> bool:
+    if not agent_external_id:
+        return False
+    row = await session.execute(
+        select(Agent.external_id).where(
+            Agent.tenant_id == tenant_id,
+            Agent.external_id == str(agent_external_id),
+            Agent.bu_id.in_(list(allowed_bu_ids)),
+        ).limit(1)
+    )
+    return row.first() is not None
 
 
 async def recompute_tenant_live(tenant_id: uuid.UUID, *, new_interaction: Dict[str, Any] | None = None) -> None:
