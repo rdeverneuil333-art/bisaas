@@ -6,7 +6,7 @@ import html as html_lib
 import io
 import json
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -1268,6 +1268,15 @@ def _export_csv_stream(
     return gen(), "text/csv", {}
 
 
+def _xlsx_cell(value: Any) -> Any:
+    """Excel has no timezone support: keep the wall-clock time and drop the offset."""
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.replace(tzinfo=None)
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, default=str)
+    return value
+
+
 def _export_xlsx_bytes(
     rows: List[Dict[str, Any]],
     filename_base: str,
@@ -1287,7 +1296,7 @@ def _export_xlsx_bytes(
         headers = [_report_column_header(name, metrics) for name in raw_headers]
         ws.append(headers)
         for row in rows:
-            ws.append([row.get(header) for header in raw_headers])
+            ws.append([_xlsx_cell(row.get(header)) for header in raw_headers])
 
     bio = io.BytesIO()
     wb.save(bio)
@@ -1322,6 +1331,20 @@ PDF_MAX_ROWS = 1000
 
 def _e(value: Any) -> str:
     return html_lib.escape("" if value is None else str(value), quote=True)
+
+
+def _pdf_cell(value: Any) -> str:
+    """Human-readable, HTML-escaped table cell (datetimes, numbers, nested values)."""
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        fmt = "%Y-%m-%d" if (value.hour, value.minute, value.second) == (0, 0, 0) else "%Y-%m-%d %H:%M"
+        return _e(value.strftime(fmt))
+    if isinstance(value, date):
+        return _e(value.isoformat())
+    if isinstance(value, (dict, list)):
+        return _e(json.dumps(value, ensure_ascii=False, default=str))
+    return _e(value)
 
 
 def _export_pdf_bytes(
@@ -1360,7 +1383,7 @@ def _export_pdf_bytes(
         headers = [_report_column_header(name, metrics) for name in raw_headers]
         table_rows = "".join(
             "<tr>"
-            + "".join(f"<td>{_e(json.dumps(r.get(h), ensure_ascii=False))}</td>" for h in raw_headers)
+            + "".join(f"<td>{_pdf_cell(r.get(h))}</td>" for h in raw_headers)
             + "</tr>"
             for r in shown_rows
         )
@@ -1368,7 +1391,7 @@ def _export_pdf_bytes(
     else:
         table_head = "<th>Metric</th><th>Value</th>"
         table_rows = "".join(
-            f"<tr><td>{_e(r.get('metric'))}</td><td>{_e(json.dumps(r.get('value'), ensure_ascii=False))}</td></tr>"
+            f"<tr><td>{_e(r.get('metric'))}</td><td>{_pdf_cell(r.get('value'))}</td></tr>"
             for r in shown_rows
         )
 

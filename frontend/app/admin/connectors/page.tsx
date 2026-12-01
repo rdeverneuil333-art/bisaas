@@ -25,6 +25,19 @@ function extractApiErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Connector test failed";
 }
 
+type CredentialField = { key: string; label: string; secret?: boolean; placeholder?: string };
+
+// Fields each implemented platform needs (matches backend/connectors/*).
+const CREDENTIAL_FIELDS: Record<string, CredentialField[]> = {
+  aircall: [{ key: "api_key", label: "API key", secret: true }],
+  amazon_connect: [
+    { key: "access_key_id", label: "Access key ID" },
+    { key: "secret_access_key", label: "Secret access key", secret: true },
+    { key: "region", label: "Region", placeholder: "e.g. eu-west-2" },
+    { key: "instance_id", label: "Instance ID" },
+  ],
+};
+
 function SyncStatusBadge({ syncStatus }: { syncStatus: unknown }) {
   if (syncStatus == null) {
     return (
@@ -85,7 +98,8 @@ export default function ConnectorsAdminPage() {
   const [editing, setEditing] = useState<Record<string, unknown> | null>(null);
   const [platform, setPlatform] = useState("aircall");
   const [displayName, setDisplayName] = useState("");
-  const [apiKey, setApiKey] = useState("");
+  const [credentials, setCredentials] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
   const [backfillOpen, setBackfillOpen] = useState(false);
   const [backfillConnectorId, setBackfillConnectorId] = useState<string | null>(null);
   const [backfillFrom, setBackfillFrom] = useState("");
@@ -111,7 +125,7 @@ export default function ConnectorsAdminPage() {
     setEditing(null);
     setPlatform("aircall");
     setDisplayName("");
-    setApiKey("");
+    setCredentials({});
     setModalOpen(true);
   };
 
@@ -119,11 +133,12 @@ export default function ConnectorsAdminPage() {
     setEditing(c);
     setPlatform(String(c.platform));
     setDisplayName(String(c.display_name ?? c.platform));
-    setApiKey("");
+    setCredentials({});
     setModalOpen(true);
   };
 
   const testAndSave = async () => {
+    setSaving(true);
     try {
       if (editing?.connector_id) {
         await apiClient.put(`/connectors/${editing.connector_id}`, {
@@ -135,22 +150,35 @@ export default function ConnectorsAdminPage() {
           return;
         }
       } else {
+        const fields = CREDENTIAL_FIELDS[platform] ?? [];
+        const creds = Object.fromEntries(fields.map((f) => [f.key, (credentials[f.key] ?? "").trim()]));
+        const missing = fields.filter((f) => !creds[f.key]).map((f) => f.label);
+        if (missing.length) {
+          toast.error(`Enter ${missing.join(", ")}`);
+          return;
+        }
+        // Test first: nothing is saved unless the provider accepts the credentials.
+        await apiClient.post("/connectors/test", { platform, credentials: creds });
         const { data: created } = await apiClient.post("/connectors", {
           platform,
           display_name: displayName || platform,
-          credentials: { api_key: apiKey },
+          credentials: creds,
         });
-        const { data: testData } = await apiClient.post(`/connectors/${created.connector_id}/test`);
-        if (testData?.success === false) {
-          toast.error(testData.message ?? testData.detail ?? "Connector test failed");
+        void qc.invalidateQueries({ queryKey: ["connectors-admin"] });
+        try {
+          await apiClient.post(`/connectors/${created.connector_id}/sync`);
+        } catch {
+          setModalOpen(false);
+          toast.error("Connector saved, but the first sync failed. Use Sync Now to retry.");
           return;
         }
-        await apiClient.post(`/connectors/${created.connector_id}/sync`);
       }
       setModalOpen(false);
       void qc.invalidateQueries({ queryKey: ["connectors-admin"] });
     } catch (error) {
       toast.error(extractApiErrorMessage(error));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -398,7 +426,9 @@ export default function ConnectorsAdminPage() {
             <Button variant="secondary" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={() => void testAndSave()}>Test & Save</Button>
+            <Button onClick={() => void testAndSave()} disabled={saving}>
+              {saving ? "Testing…" : "Test & Save"}
+            </Button>
           </>
         }
       >
@@ -407,7 +437,11 @@ export default function ConnectorsAdminPage() {
             <label className="font-medium text-slate-700 dark:text-slate-300">Platform</label>
             <select
               value={platform}
-              onChange={(e) => setPlatform(e.target.value)}
+              onChange={(e) => {
+                setPlatform(e.target.value);
+                setCredentials({});
+              }}
+              disabled={Boolean(editing)}
               className="input-field mt-1.5"
               aria-label="Select platform"
             >
@@ -424,19 +458,21 @@ export default function ConnectorsAdminPage() {
               aria-label="Display name"
             />
           </li>
-          {!editing && (
-            <li>
-              <label className="font-medium text-slate-700 dark:text-slate-300">Credentials</label>
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="API key"
-                className="input-field mt-1.5"
-                aria-label="API key"
-              />
-            </li>
-          )}
+          {!editing &&
+            (CREDENTIAL_FIELDS[platform] ?? []).map((field) => (
+              <li key={field.key}>
+                <label className="font-medium text-slate-700 dark:text-slate-300">{field.label}</label>
+                <input
+                  type={field.secret ? "password" : "text"}
+                  value={credentials[field.key] ?? ""}
+                  onChange={(e) => setCredentials((c) => ({ ...c, [field.key]: e.target.value }))}
+                  placeholder={field.placeholder ?? field.label}
+                  autoComplete="off"
+                  className="input-field mt-1.5"
+                  aria-label={field.label}
+                />
+              </li>
+            ))}
         </ol>
       </Modal>
     </div>

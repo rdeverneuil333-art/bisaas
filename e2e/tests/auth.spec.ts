@@ -11,10 +11,6 @@ test.describe("login", () => {
   });
 
   test("wrong password shows an error and stays on login", async ({ page }) => {
-    // KNOWN BUG: the API client treats the 401 from /auth/login as an expired session and
-    // hard-reloads /login, so the error message is wiped before the user sees it.
-    // Remove this line when frontend/services/apiClient.ts skips its 401 handling for /auth/*.
-    test.fail();
     await loginViaUi(page, USERS.admin, "definitely-wrong-password");
     await expect(page.getByText("Invalid credentials. Please try again.")).toBeVisible();
     await expect(page).toHaveURL(/\/login/);
@@ -84,6 +80,11 @@ test.describe("multi-factor authentication", () => {
     await expect(page).toHaveURL(/\/login/);
 
     await loginViaUi(page, email);
+    await expect(page).toHaveURL(/\/mfa-challenge/);
+    // A wrong code keeps the user on the challenge page with an error.
+    await page.locator("#mfa-challenge-code").fill(totp(secret) === "000000" ? "111111" : "000000");
+    await page.getByRole("button", { name: /verify|continue|sign in/i }).click();
+    await expect(page.getByText("Invalid code. Please try again.")).toBeVisible();
     await expect(page).toHaveURL(/\/mfa-challenge/);
     // Use the next time step so the code differs from the one used at enrolment
     // (the backend accepts one step either side).
