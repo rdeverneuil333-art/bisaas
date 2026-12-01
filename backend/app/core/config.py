@@ -15,6 +15,11 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = Field(..., description="SQLAlchemy database URL")
     REDIS_URL: str = Field(..., description="Redis connection URL")
+    RATE_LIMIT_STORAGE_URL: Optional[str] = Field(
+        None,
+        description="Rate-limit counter storage (limits URI). Defaults to REDIS_URL so all workers share "
+        "one counter; memory:// keeps per-process counters.",
+    )
 
     # JWT keys used for RS256
     JWT_PRIVATE_KEY: str = Field(..., description="PEM encoded private key for signing")

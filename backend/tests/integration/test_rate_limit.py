@@ -1,8 +1,11 @@
 """Rate limiting (slowapi, default 60/minute, keyed by JWT 'sub' or client IP).
 
-The limiter uses in-memory storage (no storage_uri), so limits are per process.
+Production counters live in Redis (RATE_LIMIT_STORAGE_URL, default REDIS_URL) so the limit holds across
+workers; the test suite uses memory:// (see conftest). Shared-counter tests run when TEST_REDIS_URL is set.
 """
 from __future__ import annotations
+
+import os
 
 import pytest
 
@@ -27,12 +30,11 @@ async def test_anonymous_requests_are_limited_to_60_per_minute(client):
 
 
 async def test_429_body(client):
-    # Note: app.main registers a {"detail": ...} handler, but SlowAPIMiddleware falls back to slowapi's own
-    # sync handler for coroutine handlers, so the body is {"error": "Rate limit exceeded: 60 per 1 minute"}.
     await _hammer(client, LIMIT)
     res = await client.get("/health")
     assert res.status_code == 429
-    assert "Rate limit exceeded" in res.text
+    assert res.json() == {"detail": "Rate limit exceeded: 60 per 1 minute"}
+    assert res.headers["retry-after"] == "60"
 
 
 async def test_authenticated_users_have_separate_buckets(client, factory):
@@ -86,3 +88,53 @@ async def test_webhooks_are_not_capped_by_the_default_user_limit(client, test_db
         codes.append((await client.post(url, content=b"{}", headers={"Content-Type": "application/json"})).status_code)
     # Unknown connector -> 404 every time; it must never become 429.
     assert 429 not in codes
+
+
+# --- storage --------------------------------------------------------------
+
+
+def _app_with_storage(monkeypatch, storage_url):
+    import app.main as main
+    from app.core.config import get_settings
+
+    settings = get_settings().model_copy(update={"RATE_LIMIT_STORAGE_URL": storage_url})
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    return main.create_app()
+
+
+def test_limiter_defaults_to_redis_storage(monkeypatch):
+    from limits.storage import RedisStorage
+
+    app = _app_with_storage(monkeypatch, None)
+    assert isinstance(app.state.limiter._storage, RedisStorage)
+
+
+async def test_unreachable_redis_falls_back_to_in_process_limit(monkeypatch):
+    import httpx
+
+    app = _app_with_storage(monkeypatch, "redis://127.0.0.1:1/0")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        codes = await _hammer(c, LIMIT + 1)
+    assert codes[:LIMIT] == [200] * LIMIT
+    assert codes[LIMIT] == 429
+
+
+@pytest.mark.skipif(not os.environ.get("TEST_REDIS_URL"), reason="TEST_REDIS_URL not set")
+async def test_workers_share_one_counter_in_redis(monkeypatch):
+    """Two app instances (= two workers) on the same Redis share the 60/minute budget."""
+    import httpx
+    import redis as redis_sync
+
+    url = os.environ["TEST_REDIS_URL"]
+    redis_sync.Redis.from_url(url).flushdb()
+    worker_a = _app_with_storage(monkeypatch, url)
+    worker_b = _app_with_storage(monkeypatch, url)
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=worker_a), base_url="http://test") as a, \
+                httpx.AsyncClient(transport=httpx.ASGITransport(app=worker_b), base_url="http://test") as b:
+            codes = await _hammer(a, LIMIT // 2) + await _hammer(b, LIMIT // 2)
+            assert codes == [200] * LIMIT
+            assert (await a.get("/health")).status_code == 429
+            assert (await b.get("/health")).status_code == 429
+    finally:
+        redis_sync.Redis.from_url(url).flushdb()

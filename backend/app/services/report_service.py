@@ -1315,6 +1315,11 @@ def _pdf_url_fetcher(url: str, *args, **kwargs):
     raise ValueError(f"External resource blocked in PDF export: {url[:80]}")
 
 
+# Rows rendered into a PDF table. Larger results are truncated with a visible note pointing to
+# CSV/XLSX, which always contain every row (WeasyPrint gets slow on very long tables).
+PDF_MAX_ROWS = 1000
+
+
 def _e(value: Any) -> str:
     return html_lib.escape("" if value is None else str(value), quote=True)
 
@@ -1340,6 +1345,15 @@ def _export_pdf_bytes(
         )
 
     metrics = report_metrics or []
+    total_rows = len(rows)
+    shown_rows = rows[:PDF_MAX_ROWS]
+    truncation_note = ""
+    if total_rows > len(shown_rows):
+        truncation_note = (
+            "<p style='color: #a33; margin: 0 0 12px 0;'>"
+            f"Showing the first {len(shown_rows):,} of {total_rows:,} rows. "
+            "Export as CSV or Excel to get every row.</p>"
+        )
 
     if rows and not ("metric" in rows[0] and "value" in rows[0] and len(rows[0]) <= 2):
         raw_headers = list(rows[0].keys())
@@ -1348,14 +1362,14 @@ def _export_pdf_bytes(
             "<tr>"
             + "".join(f"<td>{_e(json.dumps(r.get(h), ensure_ascii=False))}</td>" for h in raw_headers)
             + "</tr>"
-            for r in rows[:50]
+            for r in shown_rows
         )
         table_head = "".join(f"<th>{_e(h)}</th>" for h in headers)
     else:
         table_head = "<th>Metric</th><th>Value</th>"
         table_rows = "".join(
             f"<tr><td>{_e(r.get('metric'))}</td><td>{_e(json.dumps(r.get('value'), ensure_ascii=False))}</td></tr>"
-            for r in rows
+            for r in shown_rows
         )
 
     subtitle = chart_config.get("subtitle") if chart_config else _format_date_range_subtitle(date_from, date_to)
@@ -1371,6 +1385,7 @@ def _export_pdf_bytes(
         </p>
         <p style="color: #555; margin: 0 0 18px 0;">Generated at {datetime.utcnow().isoformat()}Z</p>
         {chart_html}
+        {truncation_note}
         <table style="border-collapse: collapse; width: 100%;">
           <thead><tr>{table_head}</tr></thead>
           <tbody>{table_rows}</tbody>
