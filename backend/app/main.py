@@ -45,6 +45,18 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         return response
 
 
+DEFAULT_RATE_LIMIT = "60/minute"
+
+
+def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
+    """429 in the API's usual {"detail": ...} shape, with Retry-After."""
+    return JSONResponse(
+        status_code=429,
+        content={"detail": f"Rate limit exceeded: {exc.detail}"},
+        headers={"Retry-After": "60"},
+    )
+
+
 def _rate_limit_key(request: Request) -> str:
     auth = request.headers.get("Authorization") or ""
     if auth.lower().startswith("bearer "):
@@ -93,8 +105,16 @@ def create_app() -> FastAPI:
     # Security headers
     app.add_middleware(SecurityHeadersMiddleware)
 
-    # Rate limiting (keyed by JWT user id when possible)
-    limiter = Limiter(key_func=_rate_limit_key, default_limits=["60/minute"])
+    # Rate limiting (keyed by JWT user id when possible). Counters live in Redis so the limit
+    # is per user across all workers, not 60 x number of workers. If Redis is unreachable,
+    # slowapi falls back to in-process counters instead of failing requests.
+    limiter = Limiter(
+        key_func=_rate_limit_key,
+        default_limits=[DEFAULT_RATE_LIMIT],
+        storage_uri=settings.RATE_LIMIT_STORAGE_URL or settings.REDIS_URL,
+        in_memory_fallback=[DEFAULT_RATE_LIMIT],
+        key_prefix="ratelimit",
+    )
     app.state.limiter = limiter
     # Provider webhooks are HMAC-authenticated machine traffic from a few provider IPs; the
     # per-user 60/min default would drop real call events on any busy connector.
@@ -104,9 +124,9 @@ def create_app() -> FastAPI:
     limiter.exempt(webhooks_router.amazon_connect_webhook)
     app.add_middleware(SlowAPIMiddleware)
 
-    @app.exception_handler(RateLimitExceeded)
-    async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
-        return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"})
+    # Must be a plain (sync) function: SlowAPIMiddleware ignores coroutine handlers and
+    # falls back to slowapi's own {"error": ...} body.
+    app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
     @app.get("/health")
     async def health() -> dict:

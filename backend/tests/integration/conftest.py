@@ -30,6 +30,8 @@ def _generate_rsa_pem() -> tuple[str, str]:
 private_pem, public_pem = _generate_rsa_pem()
 os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
+# Per-process rate-limit counters in tests (production default is REDIS_URL).
+os.environ.setdefault("RATE_LIMIT_STORAGE_URL", "memory://")
 os.environ.setdefault("JWT_PRIVATE_KEY", private_pem)
 os.environ.setdefault("JWT_PUBLIC_KEY", public_pem)
 os.environ.setdefault("ENCRYPTION_KEY", Fernet.generate_key().decode("utf-8"))
