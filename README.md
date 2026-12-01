@@ -9,9 +9,34 @@ Multi-tenant contact centre analytics platform with real-time dashboards, custom
 - Docker
 - Docker Compose
 
-## Local development setup
+## Quick start (Docker, local use only)
 
-1. Copy `.env.example` to `.env` and populate all values.
+Needs only Git and Docker Desktop (or Docker Engine with Compose v2).
+
+```bash
+git clone -b cursor/config-version-control https://github.com/rdeverneuil333-art/bisaas.git
+cd bisaas
+
+# 1. Create .env with generated JWT keys and encryption key (run once)
+docker run --rm -v "${PWD}:/w" -w /w python:3.11-slim sh -c "pip install -q cryptography && python scripts/init_env.py"
+
+# 2. Build and start (first build takes several minutes)
+docker compose up -d --build
+
+# 3. Load demo data (run once, after the backend is up)
+docker compose exec backend python backend/seed.py
+```
+
+Open http://localhost:3000 and sign in as `admin@ccpulse.io` with password `CCPulse123!`.
+Other demo users (`super@`, `analyst@`, `viewer@ccpulse.io` and agent users) use the same password; the seed prints the full list.
+
+- Run step 1 before step 2. If compose starts without a `.env` file, Docker creates an empty `.env` folder; delete it and run step 1.
+- Stop: `docker compose down`. Reset all data: `docker compose down -v`, then repeat steps 2 and 3.
+- AI query, OAuth sign-in, email (password reset, invites, scheduled reports) and live Aircall / Amazon Connect sync need their own credentials in `.env`. Everything else works without them.
+
+## Manual setup
+
+1. Copy `.env.example` to `.env` and populate the required values (`JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY`, `ENCRYPTION_KEY`), or run `scripts/init_env.py`.
 2. Start services: `docker compose up -d --build`. The backend container applies database migrations on startup.
 3. To run migrations outside Docker instead, point `DATABASE_URL` at `localhost` and run `cd backend && alembic upgrade head`.
 4. Backend API: http://localhost:8000

@@ -628,8 +628,8 @@ def main() -> None:
         print(f"  Interactions:  ~{interactions_inserted} inserted this run (90-day history)")
         print()
         print("Run instructions:")
-        print("  docker-compose build backend && docker-compose up -d backend")
-        print("  docker-compose exec backend python backend/seed.py")
+        print("  docker compose up -d --build")
+        print("  docker compose exec backend python backend/seed.py")
         print("=" * 72)
     finally:
         session.close()
