@@ -73,11 +73,6 @@ async def test_limit_counter_is_per_route(client):
     assert res.status_code == 401
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: webhooks fall under the default 60/minute limit, bucketed by source IP and URL (i.e. per "
-    "connector). A connector receiving more than 60 events/minute from one provider IP gets 429s.",
-)
 async def test_webhooks_are_not_capped_by_the_default_user_limit(client, test_db, monkeypatch):
     import uuid
 

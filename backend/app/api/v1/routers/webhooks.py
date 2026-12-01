@@ -37,6 +37,23 @@ def _decrypt_connector_credentials(credentials_value: Any) -> Dict[str, Any]:
     return {}
 
 
+def _parse_connector_id(raw: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(raw)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+
+
+async def _parse_and_normalise(connector, request: Request):
+    """Parse a verified payload; malformed events are the sender's error (400), not a 500
+    that makes the provider retry forever."""
+    try:
+        payload = await request.json()
+        return connector.normalise_interaction(payload)
+    except (ValueError, KeyError, TypeError) as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Malformed webhook payload") from e
+
+
 async def _load_connector(connector_id: uuid.UUID) -> ConnectorModel:
     settings = get_settings()
     engine = create_engine_from_settings(settings)
@@ -45,14 +62,15 @@ async def _load_connector(connector_id: uuid.UUID) -> ConnectorModel:
         stmt = select(ConnectorModel).where(ConnectorModel.connector_id == connector_id)
         row = await session.execute(stmt)
         connector = row.scalar_one_or_none()
-        if connector is None:
+        # Deactivated connectors (DELETE /connectors/{id}) stop ingesting.
+        if connector is None or not connector.is_active:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
         return connector
 
 
 @router.post("/aircall/{connector_id}")
 async def aircall_webhook(connector_id: str, request: Request) -> dict:
-    connector_uuid = uuid.UUID(connector_id)
+    connector_uuid = _parse_connector_id(connector_id)
     connector_model = await _load_connector(connector_uuid)
 
     signature = request.headers.get("X-Aircall-Signature")
@@ -74,8 +92,7 @@ async def aircall_webhook(connector_id: str, request: Request) -> dict:
     if not connector.verify_webhook_signature(body_bytes, signature):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook signature")
 
-    payload = await request.json()
-    interaction = connector.normalise_interaction(payload)
+    interaction = await _parse_and_normalise(connector, request)
 
     settings = get_settings()
     engine = create_engine_from_settings(settings)
@@ -92,7 +109,7 @@ async def aircall_webhook(connector_id: str, request: Request) -> dict:
 
 @router.post("/amazon_connect/{connector_id}")
 async def amazon_connect_webhook(connector_id: str, request: Request) -> dict:
-    connector_uuid = uuid.UUID(connector_id)
+    connector_uuid = _parse_connector_id(connector_id)
     connector_model = await _load_connector(connector_uuid)
 
     # Amazon Connect signature headers can vary; accept common names.
@@ -116,8 +133,7 @@ async def amazon_connect_webhook(connector_id: str, request: Request) -> dict:
     if not connector.verify_webhook_signature(body_bytes, signature):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook signature")
 
-    payload = await request.json()
-    interaction = connector.normalise_interaction(payload)
+    interaction = await _parse_and_normalise(connector, request)
 
     settings = get_settings()
     engine = create_engine_from_settings(settings)
