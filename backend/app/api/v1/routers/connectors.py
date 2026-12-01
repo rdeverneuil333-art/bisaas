@@ -436,12 +436,17 @@ async def backfill_connector_history(
             response["processed"] = processed
         return response
     except Exception as e:
+        from connectors.amazon_connect import BackfillError
+
+        await session.rollback()
         await session.execute(
             sql_update(ConnectorModel)
             .where(ConnectorModel.tenant_id == tenant.tenant_id, ConnectorModel.connector_id == connector_uuid)
             .values(last_sync_at=datetime.now(timezone.utc), sync_status=f"error: {e}")
         )
         await session.commit()
+        if isinstance(e, BackfillError):
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Backfill failed: {e}") from e
         raise HTTPException(status_code=500, detail="Backfill failed")
 
 
