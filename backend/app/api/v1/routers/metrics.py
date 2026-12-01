@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import require_roles, get_current_user
 from app.db.session import get_redis, get_session
+from app.services.tenant_time import local_day_bounds, tenant_zone_name
 from app.services.metrics_engine import MetricsEngine, MetricFilters, interaction_handle_seconds
 from app.services.bu_access_service import BUAccessService
 
@@ -62,11 +63,9 @@ async def summary(
     return {"kpis": kpis}
 
 
-def _default_today_range() -> tuple[datetime, datetime]:
-    now = datetime.now(timezone.utc)
-    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    end = start + timedelta(days=1)
-    return start, end
+def _default_today_range(tz_name: str = "UTC") -> tuple[datetime, datetime]:
+    """The tenant-local calendar day containing now."""
+    return local_day_bounds(tz_name)
 
 
 @router.get("/my-performance")
@@ -80,7 +79,7 @@ async def my_performance(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No agent profile linked to this user.")
 
     if date_from is None or date_to is None:
-        default_from, default_to = _default_today_range()
+        default_from, default_to = _default_today_range(await tenant_zone_name(session, user.tenant_id))
         date_from = date_from or default_from
         date_to = date_to or default_to
 

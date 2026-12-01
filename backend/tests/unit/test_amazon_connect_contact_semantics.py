@@ -260,3 +260,17 @@ async def test_reprocess_rederives_rows_saved_with_old_semantics(session, ac):
     r1 = await row(session, "R1")
     assert r1.abandoned is False and r1.answered_at.replace(tzinfo=timezone.utc) == T0 + timedelta(seconds=10)
     assert (await session.execute(select(Interaction).where(Interaction.external_id == "M1"))).scalar_one_or_none() is None
+
+
+def test_filtered_dashboard_widget_is_not_overlaid_with_tenant_live_value():
+    """Audit P2-5: the live snapshot is tenant-wide, so a filtered widget gets no realtime key."""
+    from datetime import datetime, timezone
+
+    from app.services.dashboard_service import build_widget
+    from app.services.metrics_engine import MetricFilters
+
+    now = datetime.now(timezone.utc)
+    assert build_widget("service_level", 90.0)["realtime_key"] == "sla_today"
+    assert build_widget("service_level", 90.0, MetricFilters(date_from=now, date_to=now))["realtime_key"] == "sla_today"
+    filtered = MetricFilters(date_from=now, date_to=now, queue_ids=["q1"])
+    assert build_widget("service_level", 90.0, filtered)["realtime_key"] is None

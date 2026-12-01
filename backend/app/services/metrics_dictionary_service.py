@@ -74,7 +74,7 @@ def build_metrics_dictionary_html() -> str:
     body_parts.append("<h2 id='live-metrics'>Live Operations metrics</h2>")
     body_parts.append(
         f"<p>{payload['counts']['realtime']} live-only or live-tile metrics "
-        f"(today UTC → now, webhook_recompute snapshot).</p>"
+        f"(today in the tenant time zone → now, webhook_recompute snapshot).</p>"
     )
     live_by_category: Dict[str, List[Dict[str, Any]]] = {}
     for metric in payload.get("realtime_metrics") or []:

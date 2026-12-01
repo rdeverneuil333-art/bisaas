@@ -423,3 +423,94 @@ async def test_bu_filter_on_report_export(client, factory, bu_tenant):
     rows = list(csv.DictReader(io.StringIO(export.text)))
     agent_col = _report_column_header("agent_id", ["total_interactions"])
     assert {r[agent_col] for r in rows} == NORTH_AGENTS
+
+
+# ---------------------------------------------------------------------------
+# Audit P1-7: contacts that never reached an agent belong to the queue's BU
+# ---------------------------------------------------------------------------
+
+
+async def _add_queue_abandon(factory, bu_tenant, queue_id="q-north"):
+    import datetime as _dt
+
+    started = _dt.datetime(2026, 3, 23, 11, 0, tzinfo=_dt.timezone.utc)
+    return await factory.interaction(
+        bu_tenant["tenant"],
+        bu_tenant["connector"],
+        agent_id=None,
+        queue_id=queue_id,
+        queue_name=queue_id,
+        started_at=started,
+        answered_at=None,
+        ended_at=started + _dt.timedelta(seconds=45),
+        abandoned=True,
+        talk_time_seconds=0,
+        queue_time_seconds=45,
+    )
+
+
+async def test_agentless_queue_abandon_visible_to_queue_bu_only(client, factory, bu_tenant):
+    await _add_queue_abandon(factory, bu_tenant)
+    north = await factory.auth(bu_tenant["north_user"])
+    south = await factory.auth(bu_tenant["south_user"])
+
+    n = (await client.get("/api/v1/metrics/summary", params=DAY, headers=north)).json()["kpis"]
+    s = (await client.get("/api/v1/metrics/summary", params=DAY, headers=south)).json()["kpis"]
+    assert n["total_interactions"] == 3
+    assert s["total_interactions"] == 1
+    # An agent with no BU stays hidden: the queue rule only applies to agentless contacts.
+    assert await _agent_ids_from_interactions(client, north) == NORTH_AGENTS | {None}
+
+
+async def test_live_event_visibility_uses_same_bu_rule(factory, bu_tenant, test_db):
+    from app.services.webhook_recompute import interaction_in_bus
+
+    abandon = await _add_queue_abandon(factory, bu_tenant)
+    t = bu_tenant["tenant"].tenant_id
+    north = {bu_tenant["north"].bu_id, bu_tenant["ne"].bu_id}
+    south = {bu_tenant["south"].bu_id}
+    abandon_event = {"agent_id": abandon.agent_id, "queue_id": abandon.queue_id}
+    assert await interaction_in_bus(test_db, t, abandon_event, north) is True
+    assert await interaction_in_bus(test_db, t, abandon_event, south) is False
+    # An agent with no BU stays hidden even on a North queue.
+    assert await interaction_in_bus(test_db, t, {"agent_id": "a-none", "queue_id": "q-north"}, north) is False
+
+
+# ---------------------------------------------------------------------------
+# Audit P1-6: adding an SLA column must not drop rows from the other columns
+# ---------------------------------------------------------------------------
+
+
+async def test_report_totals_unchanged_by_sla_column(client, factory, bu_tenant):
+    import datetime as _dt
+
+    # Outbound call with no queue: no SLA target, but still an interaction.
+    await factory.interaction(
+        bu_tenant["tenant"],
+        bu_tenant["connector"],
+        direction="outbound",
+        agent_id="a-north",
+        queue_id=None,
+        started_at=_dt.datetime(2026, 3, 23, 12, 0, tzinfo=_dt.timezone.utc),
+    )
+    headers = await factory.auth(bu_tenant["unrestricted"])
+
+    async def run(metrics, group_by=None):
+        cfg = {"metrics": metrics, "date_range": DAY}
+        if group_by:
+            cfg["group_by"] = group_by
+        created = await client.post("/api/v1/reports", json={"name": "r", "config": cfg}, headers=headers)
+        assert created.status_code in (200, 201), created.text
+        rid = created.json()["report_id"]
+        res = await client.post(f"/api/v1/reports/{rid}/run", headers=headers)
+        assert res.status_code == 200, res.text
+        return res.json()["data"]
+
+    def total(data):
+        rows = data if isinstance(data, list) else [data]
+        return sum(int(r.get("total_interactions") or 0) for r in rows)
+
+    for group_by in (None, "date"):
+        without_sla = await run(["total_interactions"], group_by)
+        with_sla = await run(["total_interactions", "service_level"], group_by)
+        assert total(without_sla) == total(with_sla) == 5

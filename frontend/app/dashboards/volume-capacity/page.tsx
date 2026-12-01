@@ -7,7 +7,7 @@ import { BarChart } from "@/components/charts/BarChart";
 import { DashboardShell, KpiTile } from "@/components/dashboards/DashboardShell";
 import { useRealtimeStore } from "@/stores/realtimeStore";
 import { apiClient } from "@/services/apiClient";
-import { CHART_COLORS, formatWait, todayRangeIso } from "@/lib/dashboardUtils";
+import { CHART_COLORS, formatWait, tenantHour, todayRangeIso } from "@/lib/dashboardUtils";
 import { cn } from "@/lib/utils";
 
 function current30MinBucket(): { label: string; start: Date; end: Date } {
@@ -39,9 +39,11 @@ export default function VolumeCapacityPage() {
 
   const waiting = queueStatuses.reduce((s, q) => s + q.waiting, 0);
   const agentsAvailable = Number(liveMetrics.agents_available ?? 0);
-  const callsThisHour = hourlyVolume[new Date().getHours()]?.count ?? 0;
+  // Hourly live buckets are tenant-local hours, so index them with the tenant's clock.
+  const hourNow = tenantHour();
+  const callsThisHour = hourlyVolume[hourNow]?.count ?? 0;
   const totalToday = Number(liveMetrics.calls_offered ?? 0);
-  const hoursElapsed = Math.max(new Date().getHours() + 1, 1);
+  const hoursElapsed = Math.max(hourNow + 1, 1);
   const avgPerHour = totalToday / hoursElapsed;
 
   const peakHour = useMemo(() => {

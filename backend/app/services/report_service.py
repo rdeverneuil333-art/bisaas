@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import Agent, Campaign, Interaction, Queue, SavedReport, Tenant
 from app.metrics.catalog import METRIC_BY_ID, get_metric_label, get_metric_unit
 from app.services.metrics_engine import MetricFilters, MetricsEngine
+from app.services.tenant_time import LocalTime, tenant_zone_name
 from app.services.bu_access_service import BUAccessService
 
 NAVY = "#1A3A6B"
@@ -323,7 +324,8 @@ def _row_timestamp(row: Dict[str, Any], group_by: str, date_from: datetime) -> s
         if raw is None:
             return date_from.isoformat()
         if isinstance(raw, datetime):
-            return raw.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+            # Already the instant the tenant-local bucket starts; do not truncate in UTC.
+            return raw.isoformat()
         text = str(raw)
         if "T" in text:
             return text
@@ -981,28 +983,20 @@ def _team_name_expression() -> Any:
     return func.coalesce(Interaction.team_name, Agent.team_name)
 
 
-def _bucket_expression(group_by: str, session: AsyncSession) -> Any:
-    dialect = session.bind.dialect.name
-    if group_by == "date":
-        if dialect == "sqlite":
-            return func.strftime("%Y-%m-%d", Interaction.started_at).label("date")
-        return func.date_trunc("day", Interaction.started_at).label("date")
-    if group_by == "week":
-        if dialect == "sqlite":
-            return func.strftime("%Y-W%W", Interaction.started_at).label("week")
-        return func.date_trunc("week", Interaction.started_at).label("week")
-    if group_by == "month":
-        if dialect == "sqlite":
-            return func.strftime("%Y-%m", Interaction.started_at).label("month")
-        return func.date_trunc("month", Interaction.started_at).label("month")
+def _bucket_expression(group_by: str, session: AsyncSession, local: Optional["LocalTime"] = None) -> Any:
+    """Tenant-local date/week/month bucket start, or local hour of day."""
+    local = local or LocalTime(session.bind.dialect.name, "UTC")
+    if group_by in ("date", "week", "month"):
+        unit = "day" if group_by == "date" else group_by
+        return local.bucket(Interaction.started_at, unit).label(group_by)
     if group_by == "hour":
-        if dialect == "sqlite":
-            return func.strftime("%H", Interaction.started_at).label("hour")
-        return func.extract("hour", Interaction.started_at).label("hour")
+        return local.hour_of_day(Interaction.started_at).label("hour")
     return None
 
 
-def _group_select_cols(group_by: str, session: AsyncSession) -> Tuple[List[Any], List[Any], bool]:
+def _group_select_cols(
+    group_by: str, session: AsyncSession, local: Optional["LocalTime"] = None
+) -> Tuple[List[Any], List[Any], bool]:
     """Return select columns, group-by columns, and whether Campaign join is needed."""
     needs_campaign = False
     if group_by == "agent":
@@ -1020,7 +1014,7 @@ def _group_select_cols(group_by: str, session: AsyncSession) -> Tuple[List[Any],
     if group_by == "channel":
         return ([Interaction.channel.label("channel")], [Interaction.channel], needs_campaign)
     if group_by in ("date", "hour", "week", "month"):
-        bucket = _bucket_expression(group_by, session)
+        bucket = _bucket_expression(group_by, session, local)
         return ([bucket], [bucket], needs_campaign)
     if group_by == "disposition":
         return ([Interaction.disposition_name.label("disposition_name")], [Interaction.disposition_name], needs_campaign)
@@ -1070,14 +1064,14 @@ async def _execute_aggregate_report(
 
     stmt = select(*select_cols)
     if needs_queue:
-        stmt = stmt.select_from(Interaction).join(Queue, _queue_join())
+        # Outer join: SLA columns need the queue target, but rows without a synced
+        # queue must still count towards every other column in the report.
+        stmt = stmt.select_from(Interaction).outerjoin(Queue, _queue_join())
     else:
         stmt = stmt.select_from(Interaction)
     stmt = _apply_report_filters(stmt, tenant_id, date_from, date_to, config)
     if user is not None:
         stmt = await BUAccessService().apply_bu_filter(stmt, user, Interaction, session)
-        if needs_queue:
-            stmt = await BUAccessService().apply_bu_filter(stmt, user, Queue, session)
     row = (await session.execute(stmt)).mappings().one()
     return dict(row)
 
@@ -1123,7 +1117,8 @@ async def _run_grouped_report(
     sql_metrics = _sql_metric_names(metrics)
     needs_queue = _needs_queue_join(sql_metrics)
 
-    select_cols, group_cols, needs_campaign = _group_select_cols(group_by, session)
+    local = LocalTime(session.bind.dialect.name, await tenant_zone_name(session, tenant_id), date_from)
+    select_cols, group_cols, needs_campaign = _group_select_cols(group_by, session, local)
     for metric_name in sql_metrics:
         select_cols.append(metric_cols[metric_name])
 
@@ -1136,7 +1131,7 @@ async def _run_grouped_report(
             and_(Campaign.campaign_id == Interaction.campaign_id, Campaign.tenant_id == Interaction.tenant_id),
         )
     if needs_queue:
-        stmt = stmt.join(Queue, _queue_join())
+        stmt = stmt.outerjoin(Queue, _queue_join())
     stmt = _apply_report_filters(stmt, tenant_id, date_from, date_to, config).group_by(*group_cols)
 
     if group_by == "agent":
@@ -1152,8 +1147,6 @@ async def _run_grouped_report(
 
     if user is not None:
         stmt = await bu.apply_bu_filter(stmt, user, Interaction, session)
-        if needs_queue:
-            stmt = await bu.apply_bu_filter(stmt, user, Queue, session)
 
     rows = (await session.execute(stmt)).mappings().all()
     return [dict(row) for row in rows]
@@ -1231,7 +1224,12 @@ async def export_report(
     if format == "csv":
         return _export_csv_stream(data, report_metrics=metrics)
     if format == "xlsx":
-        return _export_xlsx_bytes(data, filename_base=report.name or "report", report_metrics=metrics)
+        return _export_xlsx_bytes(
+            data,
+            filename_base=report.name or "report",
+            report_metrics=metrics,
+            tz_name=await tenant_zone_name(session, tenant_id),
+        )
     if format == "pdf":
         return _export_pdf_bytes(
             data,
@@ -1268,9 +1266,12 @@ def _export_csv_stream(
     return gen(), "text/csv", {}
 
 
-def _xlsx_cell(value: Any) -> Any:
-    """Excel has no timezone support: keep the wall-clock time and drop the offset."""
+def _xlsx_cell(value: Any, tz: Any = None) -> Any:
+    """Excel has no time zone support: convert to the tenant's local time, then drop
+    the offset. An "Info" sheet names the zone so the times are labelled."""
     if isinstance(value, datetime) and value.tzinfo is not None:
+        if tz is not None:
+            value = value.astimezone(tz)
         return value.replace(tzinfo=None)
     if isinstance(value, (dict, list)):
         return json.dumps(value, ensure_ascii=False, default=str)
@@ -1282,13 +1283,19 @@ def _export_xlsx_bytes(
     filename_base: str,
     *,
     report_metrics: Optional[List[str]] = None,
+    tz_name: str = "UTC",
 ) -> Tuple[Iterable[bytes], str, Dict[str, str]]:
     from openpyxl import Workbook
 
+    from app.services.tenant_time import zone
+
     metrics = report_metrics or []
+    tz = zone(tz_name)
     wb = Workbook()
     ws = wb.active
     ws.title = "Report"
+    info = wb.create_sheet("Info")
+    info.append(["Times shown in", tz_name])
     if not rows:
         ws.append(["No data"])
     else:
@@ -1296,7 +1303,7 @@ def _export_xlsx_bytes(
         headers = [_report_column_header(name, metrics) for name in raw_headers]
         ws.append(headers)
         for row in rows:
-            ws.append([_xlsx_cell(row.get(header)) for header in raw_headers])
+            ws.append([_xlsx_cell(row.get(header), tz) for header in raw_headers])
 
     bio = io.BytesIO()
     wb.save(bio)

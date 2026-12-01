@@ -59,7 +59,7 @@ class BUAccessService:
 
         - If unrestricted: return query unchanged
         - If model has .bu_id: filter that column by allowed BUs
-        - If model is Interaction: filter interactions by the assigned agent's BU (via EXISTS)
+        - If model is Interaction: see ``interaction_bu_condition``
         """
         if self.is_unrestricted(user):
             return query
@@ -70,22 +70,48 @@ class BUAccessService:
             return query
 
         if model is Interaction:
-            from sqlalchemy import exists, and_
-
-            agent_exists = exists(
-                select(1).select_from(Agent).where(
-                    and_(
-                        Agent.tenant_id == Interaction.tenant_id,
-                        Agent.connector_id == Interaction.connector_id,
-                        Agent.external_id == Interaction.agent_id,
-                        Agent.bu_id.in_(list(allowed)),
-                    )
-                )
-            )
-            return query.where(Interaction.agent_id.is_not(None)).where(agent_exists)
+            return query.where(interaction_bu_condition(allowed))
 
         if hasattr(model, "bu_id"):
             return query.where(model.bu_id.in_(list(allowed)))
 
         return query
 
+
+
+def interaction_bu_condition(allowed_bu_ids):
+    """SQL condition: the interaction belongs to one of ``allowed_bu_ids``.
+
+    An interaction with an agent belongs to the agent's BU (unchanged rule).
+    An interaction with no agent (queue abandon, IVR-only call) belongs to the
+    BU that owns its queue; before this it was visible to no restricted user. Shared by metrics,
+    reports, drill-down and the live snapshot so all paths scope identically.
+    """
+    from sqlalchemy import and_, exists, or_
+
+    from sqlalchemy.orm import aliased
+
+    from app.db.models import Queue
+
+    # Aliases so the subqueries never auto-correlate with an outer Agent/Queue join.
+    ag = aliased(Agent)
+    qu = aliased(Queue)
+
+    allowed = list(allowed_bu_ids)
+    agent_in_bu = exists(
+        select(1).select_from(ag).where(
+            ag.tenant_id == Interaction.tenant_id,
+            ag.connector_id == Interaction.connector_id,
+            ag.external_id == Interaction.agent_id,
+            ag.bu_id.in_(allowed),
+        )
+    )
+    queue_in_bu = exists(
+        select(1).select_from(qu).where(
+            qu.tenant_id == Interaction.tenant_id,
+            qu.connector_id == Interaction.connector_id,
+            qu.external_id == Interaction.queue_id,
+            qu.bu_id.in_(allowed),
+        )
+    )
+    return or_(agent_in_bu, and_(Interaction.agent_id.is_(None), queue_in_bu))
