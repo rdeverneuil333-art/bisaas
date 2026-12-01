@@ -42,7 +42,7 @@ def upgrade() -> None:
     # Locate the schema.sql file path
     schema_path = Path("/app/schema.sql")
     if not schema_path.exists():
-        schema_path = Path(__file__).resolve().parents / "schema.sql"
+        schema_path = Path(__file__).resolve().parents[3] / "schema.sql"
         
     sql = schema_path.read_text(encoding="utf-8")
     
