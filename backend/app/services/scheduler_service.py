@@ -89,6 +89,48 @@ def is_report_due(
     return False
 
 
+def rolling_date_range(frequency: str, now_local: datetime) -> tuple[datetime, datetime]:
+    """Period a scheduled email covers, relative to the send time in the tenant's timezone.
+
+    daily: the previous full day. weekly: the 7 days before the send day.
+    monthly: the previous calendar month. Returned as [start, end) in UTC; end is local
+    midnight at the start of the send day, so the send day itself is never partial.
+    """
+    tz = now_local.tzinfo
+    end_local = datetime.combine(now_local.date(), time(0, 0), tzinfo=tz)
+    if frequency == "monthly":
+        first_this_month = now_local.date().replace(day=1)
+        end_local = datetime.combine(first_this_month, time(0, 0), tzinfo=tz)
+        start_date = (first_this_month - timedelta(days=1)).replace(day=1)
+    elif frequency == "weekly":
+        start_date = now_local.date() - timedelta(days=7)
+    else:
+        start_date = now_local.date() - timedelta(days=1)
+    start_local = datetime.combine(start_date, time(0, 0), tzinfo=tz)
+    return start_local.astimezone(timezone.utc), end_local.astimezone(timezone.utc)
+
+
+def _with_rolling_window(report: SavedReport, frequency: str, now_local: datetime) -> SavedReport:
+    """Detached copy of the report whose date_range is the rolling window.
+
+    The saved report keeps its own fixed dates (used on screen); only the email changes.
+    The copy is never added to a session, so nothing is written back.
+    """
+    date_from, date_to = rolling_date_range(frequency, now_local)
+    config = dict(report.config or {})
+    config["date_range"] = {"date_from": date_from.isoformat(), "date_to": date_to.isoformat()}
+    return SavedReport(
+        report_id=report.report_id,
+        tenant_id=report.tenant_id,
+        owner_id=report.owner_id,
+        name=report.name,
+        description=report.description,
+        config=config,
+        schedule=report.schedule,
+        last_run_at=report.last_run_at,
+    )
+
+
 async def _claim_report(
     session: AsyncSession,
     report_id: uuid.UUID,
@@ -183,10 +225,11 @@ async def _run_one_report(session_factory, report_id: uuid.UUID, now: datetime) 
             return
 
         export_format = schedule.get("format", "csv")
+        # Each email covers a rolling period ending at the send day, not the saved fixed dates.
+        scheduled_report = _with_rolling_window(report, schedule.get("frequency"), now_local)
         try:
-            await report_service.run_report(report, tenant_id, session, user=owner)
             content_iterable, _media_type, _headers = await report_service.export_report(
-                report, tenant_id, session, format=export_format, user=owner
+                scheduled_report, tenant_id, session, format=export_format, user=owner
             )
             file_bytes = _join_export(content_iterable)
             await _email_service.send_report_export(

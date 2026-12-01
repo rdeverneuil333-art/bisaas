@@ -18,8 +18,11 @@ from app.db.models import SavedReport
 
 pytestmark = pytest.mark.anyio
 
+# The saved (fixed) range. Scheduled emails ignore it and use a rolling window instead.
 DAY = {"date_from": "2026-03-23T00:00:00+00:00", "date_to": "2026-03-24T00:00:00+00:00"}
 CONFIG = {"metrics": ["total_interactions"], "group_by": "agent", "date_range": DAY}
+# The default clock is Wed 2026-03-25 08:00 UTC, so a daily email covers 2026-03-24.
+YESTERDAY = datetime(2026, 3, 24, 10, 0, tzinfo=timezone.utc)
 
 
 class _Clock:
@@ -67,7 +70,7 @@ async def _report(test_db, tenant, owner, schedule: dict, name="Daily agents", c
 async def org(factory):
     t = await factory.tenant()
     c = await factory.connector(t)
-    await factory.interaction(t, c, agent_id="ag-1", agent_name="Alice")
+    await factory.interaction(t, c, agent_id="ag-1", agent_name="Alice", started_at=YESTERDAY)
     owner = await factory.user(t, role="analyst")
     return t, c, owner
 
@@ -259,10 +262,97 @@ async def test_scheduled_export_respects_owner_bu(sched, factory, test_db):
     south = await factory.bu(t, "South")
     await factory.agent(t, c, "a-north", bu=north)
     await factory.agent(t, c, "a-south", bu=south)
-    await factory.interaction(t, c, agent_id="a-north", agent_name="North Agent")
-    await factory.interaction(t, c, agent_id="a-south", agent_name="South Agent")
+    await factory.interaction(t, c, agent_id="a-north", agent_name="North Agent", started_at=YESTERDAY)
+    await factory.interaction(t, c, agent_id="a-south", agent_name="South Agent", started_at=YESTERDAY)
     owner = await factory.user(t, role="analyst", bu_ids=[north.bu_id])
     await _report(test_db, t, owner, {"frequency": "daily", "time": "08:00"})
     await svc.run_scheduled_reports()
     assert b"North Agent" in sent[0]["file_bytes"]
     assert b"South Agent" not in sent[0]["file_bytes"]
+
+
+# --- rolling window --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "frequency,now_local,expected",
+    [
+        # Wed 25 Mar 08:00 -> previous day
+        ("daily", datetime(2026, 3, 25, 8, 0, tzinfo=timezone.utc), ("2026-03-24", "2026-03-25")),
+        # -> the 7 days before the send day
+        ("weekly", datetime(2026, 3, 25, 8, 0, tzinfo=timezone.utc), ("2026-03-18", "2026-03-25")),
+        # -> previous calendar month, also across a year boundary
+        ("monthly", datetime(2026, 3, 1, 8, 0, tzinfo=timezone.utc), ("2026-02-01", "2026-03-01")),
+        ("monthly", datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc), ("2025-12-01", "2026-01-01")),
+    ],
+)
+def test_rolling_date_range(frequency, now_local, expected):
+    from app.services.scheduler_service import rolling_date_range
+
+    start, end = rolling_date_range(frequency, now_local)
+    assert (start.date().isoformat(), end.date().isoformat()) == expected
+    assert start.time().isoformat() == end.time().isoformat() == "00:00:00"
+
+
+def test_rolling_date_range_uses_tenant_local_midnight():
+    from zoneinfo import ZoneInfo
+
+    from app.services.scheduler_service import rolling_date_range
+
+    now_local = datetime(2026, 3, 25, 10, 0, tzinfo=ZoneInfo("Africa/Johannesburg"))  # UTC+2
+    start, end = rolling_date_range("daily", now_local)
+    assert start == datetime(2026, 3, 23, 22, 0, tzinfo=timezone.utc)
+    assert end == datetime(2026, 3, 24, 22, 0, tzinfo=timezone.utc)
+
+
+async def test_daily_email_covers_previous_day_not_saved_range(sched, factory, test_db):
+    svc, _, sent = sched
+    t = await factory.tenant()
+    c = await factory.connector(t)
+    owner = await factory.user(t, role="analyst")
+    # Inside the saved fixed range (23 Mar) but outside the rolling window.
+    await factory.interaction(t, c, agent_id="old", agent_name="Saved Range Agent")
+    await factory.interaction(t, c, agent_id="new", agent_name="Yesterday Agent", started_at=YESTERDAY)
+    # On the send day itself: excluded, the window ends at local midnight.
+    await factory.interaction(
+        t, c, agent_id="today", agent_name="Today Agent", started_at=datetime(2026, 3, 25, 7, 0, tzinfo=timezone.utc)
+    )
+    await _report(test_db, t, owner, {"frequency": "daily", "time": "08:00"})
+    await svc.run_scheduled_reports()
+    body = sent[0]["file_bytes"]
+    assert b"Yesterday Agent" in body
+    assert b"Saved Range Agent" not in body
+    assert b"Today Agent" not in body
+
+
+async def test_weekly_email_covers_previous_seven_days(sched, factory, test_db):
+    svc, _, sent = sched
+    t = await factory.tenant()
+    c = await factory.connector(t)
+    owner = await factory.user(t, role="analyst")
+    await factory.interaction(
+        t, c, agent_id="in", agent_name="In Week", started_at=datetime(2026, 3, 18, 9, 0, tzinfo=timezone.utc)
+    )
+    await factory.interaction(
+        t, c, agent_id="out", agent_name="Too Old", started_at=datetime(2026, 3, 17, 23, 0, tzinfo=timezone.utc)
+    )
+    await _report(test_db, t, owner, {"frequency": "weekly", "time": "08:00", "day_of_week": 2})  # Wednesday
+    await svc.run_scheduled_reports()
+    body = sent[0]["file_bytes"]
+    assert b"In Week" in body and b"Too Old" not in body
+
+
+async def test_scheduled_run_does_not_change_saved_date_range(sched, org, test_db):
+    svc, _, sent = sched
+    t, _, owner = org
+    r = await _report(test_db, t, owner, {"frequency": "daily", "time": "08:00"})
+    await svc.run_scheduled_reports()
+    assert len(sent) == 1
+    saved = (
+        await test_db.execute(
+            select(SavedReport.config).where(SavedReport.report_id == r.report_id).execution_options(
+                populate_existing=True
+            )
+        )
+    ).scalar_one()
+    assert saved["date_range"] == DAY
