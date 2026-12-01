@@ -12,8 +12,8 @@ Multi-tenant contact centre analytics platform with real-time dashboards, custom
 ## Local development setup
 
 1. Copy `.env.example` to `.env` and populate all values.
-2. Start services: `docker-compose up -d`
-3. Apply database migrations: `cd backend && alembic upgrade head`
+2. Start services: `docker compose up -d --build`. The backend container applies database migrations on startup.
+3. To run migrations outside Docker instead, point `DATABASE_URL` at `localhost` and run `cd backend && alembic upgrade head`.
 4. Backend API: http://localhost:8000
 5. Frontend: http://localhost:3000
 6. API docs: http://localhost:8000/docs
