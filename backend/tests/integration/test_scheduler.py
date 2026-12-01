@@ -193,12 +193,6 @@ async def test_report_without_recipients_is_skipped_and_not_marked_run(sched, or
     assert await _last_run(test_db, r) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: after a report fails, session.rollback() expires every loaded SavedReport; the next loop "
-    "iteration reads report.schedule outside the try block, raises MissingGreenlet and aborts the whole job, "
-    "so one bad report stops all later reports in that run.",
-)
 async def test_one_failing_report_does_not_block_others(sched, org, test_db, monkeypatch):
     svc, _, sent = sched
     t, _, owner = org
@@ -238,12 +232,6 @@ async def test_scheduler_is_registered_every_15_minutes(monkeypatch):
     assert str(calls["trigger"].fields[6]) == "*/15"  # minute field
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: the job runs at :00/:15/:30/:45 but only sends when local HH:MM equals schedule.time exactly. "
-    "The UI time picker allows any minute (e.g. 08:10), and such reports are never sent. A run that starts a "
-    "minute late also skips the whole day.",
-)
 async def test_off_boundary_schedule_time_is_still_sent(sched, org, test_db):
     svc, clock, sent = sched
     t, _, owner = org
@@ -255,11 +243,6 @@ async def test_off_boundary_schedule_time_is_still_sent(sched, org, test_db):
     assert len(sent) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG (multi-worker): the scheduler starts in every API worker process and selects due reports "
-    "without a lock, so N workers send the same report N times.",
-)
 async def test_concurrent_scheduler_runs_send_once(sched, org, test_db):
     svc, _, sent = sched
     t, _, owner = org
@@ -268,11 +251,6 @@ async def test_concurrent_scheduler_runs_send_once(sched, org, test_db):
     assert len(sent) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: scheduled exports call export_report() without the owner, so a BU-restricted user can schedule "
-    "a report to themselves and receive every BU's data (the on-demand export endpoint is BU-filtered).",
-)
 async def test_scheduled_export_respects_owner_bu(sched, factory, test_db):
     svc, _, sent = sched
     t = await factory.tenant()
