@@ -211,10 +211,16 @@ async def list_campaigns(
     overview: Optional[Dict[str, Any]] = None
 
     if date_from is not None and date_to is not None:
-        base_filters = MetricFilters(date_from=date_from, date_to=date_to, campaign_ids=None)
-        overview = await _compute_metrics(
-            session, user.tenant_id, base_filters, user, OVERVIEW_METRIC_NAMES
-        )
+        # Every overview figure covers the campaigns listed (same status filter as the table): manual
+        # dials and other non-campaign outbound calls are excluded. No campaigns listed means no data.
+        listed_ids = [str(c.campaign_id) for c in campaigns]
+        if listed_ids:
+            base_filters = MetricFilters(date_from=date_from, date_to=date_to, campaign_ids=listed_ids)
+            overview = await _compute_metrics(
+                session, user.tenant_id, base_filters, user, OVERVIEW_METRIC_NAMES
+            )
+        else:
+            overview = {name: None for name in OVERVIEW_METRIC_NAMES}
         enriched: List[Dict[str, Any]] = []
         for item, campaign in zip(items, campaigns):
             row = dict(item)

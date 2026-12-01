@@ -49,6 +49,7 @@ export default function OutboundPerformancePage() {
           agent_id: string;
           agent_name: string;
           total_dials: number;
+          contacts_reached: number;
           contact_rate: number;
           right_party_contacts: number;
           conversion_rate: number | null;
@@ -69,17 +70,20 @@ export default function OutboundPerformancePage() {
   const metrics = bundle?.metrics ?? {};
   const agents = bundle?.agents ?? [];
   const maxDials = Math.max(...agents.map((a) => a.total_dials), 1);
-  const teamContactAvg =
-    agents.reduce((s, a) => s + a.contact_rate, 0) / Math.max(agents.length, 1);
+  // Team contact rate weighted by dials: total contacts reached / total dials.
+  const teamDials = agents.reduce((s, a) => s + Number(a.total_dials ?? 0), 0);
+  const teamContacts = agents.reduce((s, a) => s + Number(a.contacts_reached ?? 0), 0);
+  const teamContactAvg = teamDials > 0 ? (teamContacts / teamDials) * 100 : 0;
+  // Same definition as the backend Right Party Contact Rate: RPC / contacts reached.
+  const rpcRateOf = (a: { right_party_contacts: number; contacts_reached: number }) =>
+    a.contacts_reached > 0 ? (a.right_party_contacts / a.contacts_reached) * 100 : 0;
 
   const ranked = useMemo(() => {
     return [...agents].sort((a, b) => {
       if (rankBy === "dials") return b.total_dials - a.total_dials;
       if (rankBy === "contact_rate") return b.contact_rate - a.contact_rate;
       if (rankBy === "rpc_rate") {
-        const ar = a.total_dials ? a.right_party_contacts / a.total_dials : 0;
-        const br = b.total_dials ? b.right_party_contacts / b.total_dials : 0;
-        return br - ar;
+        return rpcRateOf(b) - rpcRateOf(a);
       }
       return (b.conversion_rate ?? 0) - (a.conversion_rate ?? 0);
     });
@@ -186,10 +190,7 @@ export default function OutboundPerformancePage() {
           </div>
           <div className="min-h-0 flex-1 overflow-auto space-y-2">
             {ranked.map((agent, idx) => {
-              const rpcRate =
-                agent.total_dials > 0
-                  ? (agent.right_party_contacts / agent.total_dials) * 100
-                  : 0;
+              const rpcRate = rpcRateOf(agent);
               const inactive = agent.total_dials === 0;
               const belowAvg = agent.contact_rate < teamContactAvg;
               return (

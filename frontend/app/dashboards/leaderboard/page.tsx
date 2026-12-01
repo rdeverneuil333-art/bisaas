@@ -116,17 +116,26 @@ export default function LeaderboardPage() {
     });
   }, [agents, rankBy]);
 
+  // Team CSAT, FCR and AHT come from the backend over all of today's contacts, so each call
+  // counts once. Averaging the per-agent values would weigh an agent with 1 call like one with 200.
+  const { data: teamKpis } = useQuery({
+    queryKey: ["dash-leaderboard-team"],
+    queryFn: async () => {
+      const { data } = await apiClient.get("/metrics/summary", { params: todayRangeIso() });
+      return (data.kpis ?? {}) as { csat_avg?: number | null; fcr_rate?: number | null; avg_handle_time?: number | null };
+    },
+    refetchInterval: 60_000,
+  });
+
   const teamStats = useMemo(() => {
     const totalCalls = agents.reduce((s, a) => s + a.total_interactions, 0);
-    const csat =
-      agents.filter((a) => a.csat_avg > 0).reduce((s, a) => s + a.csat_avg, 0) /
-        Math.max(agents.filter((a) => a.csat_avg > 0).length, 1) || 0;
-    const fcr =
-      agents.reduce((s, a) => s + a.fcr_rate, 0) / Math.max(agents.length, 1);
-    const aht =
-      agents.reduce((s, a) => s + a.avg_handle_time, 0) / Math.max(agents.length, 1);
-    return { totalCalls, csat, fcr, aht };
-  }, [agents]);
+    return {
+      totalCalls,
+      csat: Number(teamKpis?.csat_avg ?? 0),
+      fcr: Number(teamKpis?.fcr_rate ?? 0),
+      aht: Number(teamKpis?.avg_handle_time ?? 0),
+    };
+  }, [agents, teamKpis]);
 
   const distData = useMemo(() => distributionBands(rankBy, agents), [rankBy, agents]);
 
