@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import html as html_lib
 import io
 import json
 import uuid
@@ -9,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import quote
 
 import matplotlib
 
@@ -1292,6 +1294,31 @@ def _export_xlsx_bytes(
     return [bio.getvalue()], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", {}
 
 
+def content_disposition_attachment(filename: str) -> str:
+    """RFC 6266 attachment header: quoted ASCII fallback plus UTF-8 filename*.
+
+    Report names are user input; unquoted they break on ';' and non-latin-1 characters
+    cannot be encoded in a header at all.
+    """
+    fallback = "".join(
+        ch if 32 <= ord(ch) < 127 and ch not in '"\\' else "_" for ch in filename
+    )
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
+
+
+def _pdf_url_fetcher(url: str, *args, **kwargs):
+    """Allow only inline data: URIs (the embedded chart). Blocks SSRF via user-controlled HTML."""
+    from weasyprint import default_url_fetcher
+
+    if url.startswith("data:"):
+        return default_url_fetcher(url, *args, **kwargs)
+    raise ValueError(f"External resource blocked in PDF export: {url[:80]}")
+
+
+def _e(value: Any) -> str:
+    return html_lib.escape("" if value is None else str(value), quote=True)
+
+
 def _export_pdf_bytes(
     rows: List[Dict[str, Any]],
     filename_base: str,
@@ -1319,15 +1346,15 @@ def _export_pdf_bytes(
         headers = [_report_column_header(name, metrics) for name in raw_headers]
         table_rows = "".join(
             "<tr>"
-            + "".join(f"<td>{json.dumps(r.get(h), ensure_ascii=False)}</td>" for h in raw_headers)
+            + "".join(f"<td>{_e(json.dumps(r.get(h), ensure_ascii=False))}</td>" for h in raw_headers)
             + "</tr>"
             for r in rows[:50]
         )
-        table_head = "".join(f"<th>{h}</th>" for h in headers)
+        table_head = "".join(f"<th>{_e(h)}</th>" for h in headers)
     else:
         table_head = "<th>Metric</th><th>Value</th>"
         table_rows = "".join(
-            f"<tr><td>{r.get('metric')}</td><td>{json.dumps(r.get('value'), ensure_ascii=False)}</td></tr>"
+            f"<tr><td>{_e(r.get('metric'))}</td><td>{_e(json.dumps(r.get('value'), ensure_ascii=False))}</td></tr>"
             for r in rows
         )
 
@@ -1337,10 +1364,10 @@ def _export_pdf_bytes(
     <html>
       <head><meta charset="utf-8"></head>
       <body style="font-family: Arial, sans-serif; padding: 24px;">
-        <h2 style="margin: 0 0 12px 0;">{filename_base}</h2>
+        <h2 style="margin: 0 0 12px 0;">{_e(filename_base)}</h2>
         <p style="color: #555; margin: 0 0 6px 0;">
-          Tenant: {tenant_name or "Unknown"}<br/>
-          Period: {subtitle}
+          Tenant: {_e(tenant_name or "Unknown")}<br/>
+          Period: {_e(subtitle)}
         </p>
         <p style="color: #555; margin: 0 0 18px 0;">Generated at {datetime.utcnow().isoformat()}Z</p>
         {chart_html}
@@ -1351,7 +1378,7 @@ def _export_pdf_bytes(
       </body>
     </html>
     """
-    pdf_bytes = HTML(string=html).write_pdf()
+    pdf_bytes = HTML(string=html, url_fetcher=_pdf_url_fetcher).write_pdf()
     return [pdf_bytes], "application/pdf", {}
 
 

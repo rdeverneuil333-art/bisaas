@@ -92,18 +92,12 @@ async def test_invite_rejects_invalid_email(client, org):
     assert res.status_code == 422
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: inviting an email that already exists raises IntegrityError (500), not 409.")
 async def test_invite_duplicate_email_returns_409(client, factory, org):
     existing = await factory.user(org["tenant"])
     res = await client.post("/api/v1/admin/users/invite", json={"email": existing.email}, headers=org["headers"])
     assert res.status_code == 409
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: invite and change-role accept any role string (e.g. 'owner', 'Admin'); such users then fail "
-    "every require_roles() check. Expected 422.",
-)
 async def test_unknown_roles_are_rejected(client, factory, org):
     res1 = await client.post(
         "/api/v1/admin/users/invite", json={"email": "r@example.com", "role": "owner"}, headers=org["headers"]
@@ -189,11 +183,6 @@ async def test_business_unit_crud_and_tree(client, org, test_db):
     assert c.name == "NE" and c.parent_bu_id == uuid.UUID(parent)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: business-unit ids are not checked against the admin's tenant; a BU can be parented to, and "
-    "users assigned to, another tenant's BU id. Expected 4xx.",
-)
 async def test_foreign_tenant_business_unit_ids_are_rejected(client, factory, org):
     other = await factory.tenant()
     foreign = await factory.bu(other, "Foreign")
@@ -317,11 +306,6 @@ async def test_other_tenant_disposition_is_404(client, factory, org, test_db):
 # --- connectors (managed outside /admin) -----------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SECURITY BUG: /connectors routes only require a logged-in user (tenant_required), so viewers and "
-    "agents can create connectors, change webhook secrets, deactivate connectors and trigger sync/backfill.",
-)
 @pytest.mark.parametrize("role", ["viewer", "agent", "analyst"])
 async def test_only_admins_can_manage_connectors(client, factory, org, test_db, role):
     user = await factory.user(org["tenant"], role=role)

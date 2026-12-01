@@ -5,13 +5,14 @@ import csv
 import io
 import re
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional, get_args
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import Response
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select, update, delete, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_user, require_roles
@@ -23,11 +24,35 @@ from app.services.bu_access_service import BUAccessService
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
+# Every role used by require_roles(); anything else would create a user locked out of every route.
+Role = Literal["admin", "supervisor", "analyst", "viewer", "agent"]
+VALID_ROLES = frozenset(get_args(Role))
+
+
+async def _ensure_tenant_bus(session: AsyncSession, tenant_id: uuid.UUID, raw_ids: List[str]) -> List[uuid.UUID]:
+    """Parse BU ids and reject any that do not belong to the caller's tenant."""
+    try:
+        ids = [uuid.UUID(str(x)) for x in raw_ids]
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid business unit id")
+    if not ids:
+        return []
+    found = set(
+        (
+            await session.execute(
+                select(BusinessUnit.bu_id).where(BusinessUnit.tenant_id == tenant_id, BusinessUnit.bu_id.in_(ids))
+            )
+        ).scalars()
+    )
+    if found != set(ids):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unknown business unit id")
+    return ids
+
 
 class InviteUserRequest(BaseModel):
     email: EmailStr
     full_name: Optional[str] = None
-    role: str = "viewer"
+    role: Role = "viewer"
 
 
 class BusinessUnitCreateRequest(BaseModel):
@@ -187,7 +212,7 @@ async def create_business_unit(
     admin: UserModel = Depends(require_roles("admin")),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    parent_id = uuid.UUID(body.parent_bu_id) if body.parent_bu_id else None
+    parent_id = (await _ensure_tenant_bus(session, admin.tenant_id, [body.parent_bu_id]))[0] if body.parent_bu_id else None
     bu = BusinessUnit(
         bu_id=uuid.uuid4(),
         tenant_id=admin.tenant_id,
@@ -209,7 +234,9 @@ async def update_business_unit(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     bid = uuid.UUID(bu_id)
-    parent_id = uuid.UUID(body.parent_bu_id) if body.parent_bu_id else None
+    parent_id = (await _ensure_tenant_bus(session, admin.tenant_id, [body.parent_bu_id]))[0] if body.parent_bu_id else None
+    if parent_id == bid:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A business unit cannot be its own parent")
     await session.execute(
         update(BusinessUnit)
         .where(BusinessUnit.tenant_id == admin.tenant_id, BusinessUnit.bu_id == bid)
@@ -248,7 +275,7 @@ async def assign_user_business_units(
 ) -> dict:
     uid = uuid.UUID(user_id)
     # Empty array means unrestricted.
-    bu_ids = [str(uuid.UUID(x)) for x in body.bu_ids] if body.bu_ids else []
+    bu_ids = [str(x) for x in await _ensure_tenant_bus(session, admin.tenant_id, body.bu_ids or [])]
     await session.execute(
         update(UserModel)
         .where(UserModel.tenant_id == admin.tenant_id, UserModel.user_id == uid)
@@ -343,6 +370,10 @@ async def invite_user(
 ) -> Dict[str, Any]:
     import secrets as secrets_mod
 
+    existing = await session.execute(select(UserModel.user_id).where(func.lower(UserModel.email) == body.email.lower()))
+    if existing.first() is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A user with this email already exists")
+
     temp_password = secrets_mod.token_urlsafe(12)
     new_user = UserModel(
         user_id=uuid.uuid4(),
@@ -357,7 +388,12 @@ async def invite_user(
     tenant_row = await session.execute(select(Tenant).where(Tenant.tenant_id == admin.tenant_id))
     tenant = tenant_row.scalar_one_or_none()
     tenant_name = tenant.name if tenant else "your organisation"
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Concurrent invite for the same email (unique constraint).
+        await session.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A user with this email already exists")
 
     from app.services.email_service import EmailService
 
@@ -376,6 +412,8 @@ async def change_role(
     new_role = body.get("role")
     if new_role is None:
         raise HTTPException(status_code=400, detail="Missing role")
+    if new_role not in VALID_ROLES:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Unknown role: {new_role}")
     values: Dict[str, Any] = {"role": new_role}
     if "agent_id" in body:
         agent_id = body.get("agent_id")
