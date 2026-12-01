@@ -2,7 +2,7 @@
 
 
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, Suspense, useEffect, useState } from "react";
 
 import Link from "next/link";
 
@@ -18,7 +18,7 @@ const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v
 
 
 
-export default function LoginPage() {
+function LoginForm() {
 
   const router = useRouter();
 
@@ -264,4 +264,11 @@ export default function LoginPage() {
 
 }
 
-
+// useSearchParams() requires a Suspense boundary for static prerendering.
+export default function LoginPage() {
+  return (
+    <Suspense fallback={null}>
+      <LoginForm />
+    </Suspense>
+  );
+}

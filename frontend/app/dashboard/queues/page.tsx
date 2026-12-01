@@ -119,7 +119,7 @@ export default function QueuesPage() {
   }
 
   if (!isLoading && (queues ?? []).length === 0) {
-    return <EmptyState title="No queue data" message="No calls were offered to queues in this period." />;
+    return <EmptyState title="No queue data" description="No calls were offered to queues in this period." />;
   }
 
   const volumeBar = (volumeByQueue ?? []).map((p) => ({

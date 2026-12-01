@@ -1,11 +1,11 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiClient } from "@/services/apiClient";
 import { useAuthStore } from "@/stores/authStore";
 
-export default function MfaChallengePage() {
+function MfaChallengeForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const setTokens = useAuthStore((s) => s.setTokens);
@@ -81,5 +81,14 @@ export default function MfaChallengePage() {
         </form>
       </div>
     </div>
+  );
+}
+
+// useSearchParams() requires a Suspense boundary for static prerendering.
+export default function MfaChallengePage() {
+  return (
+    <Suspense fallback={null}>
+      <MfaChallengeForm />
+    </Suspense>
   );
 }

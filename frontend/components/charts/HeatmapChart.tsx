@@ -1,5 +1,7 @@
 "use client";
 
+import { Skeleton } from "@/components/ui/Skeleton";
+
 export type HeatmapPoint = { hour: number; day: string; value: number };
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -10,9 +12,19 @@ type Props = {
   subtitle?: string;
   colorScale: [string, string, string];
   height?: number;
+  loading?: boolean;
 };
 
-export function HeatmapChart({ data, title, subtitle, colorScale, height = 320 }: Props) {
+export function HeatmapChart({ data, title, subtitle, colorScale, height = 320, loading }: Props) {
+  if (loading) {
+    return (
+      <div className="rounded-lg border bg-white p-4 dark:bg-slate-900">
+        <Skeleton className="h-5 w-48" />
+        <Skeleton className="mt-4" style={{ height }} />
+      </div>
+    );
+  }
+
   const max = Math.max(...data.map((d) => d.value), 1);
   const cell = (hour: number, day: string) =>
     data.find((d) => d.hour === hour && d.day === day)?.value ?? 0;
