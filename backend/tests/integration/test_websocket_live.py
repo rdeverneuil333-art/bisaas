@@ -42,6 +42,8 @@ def sync_redis(redis_server):
 
 # Users the WebSocket's DB lookup should find (see ws_client). Reset per test.
 _DB_USERS: list[User] = []
+# Other rows (business units, agents) to load into that DB.
+_DB_ROWS: list = []
 
 
 @pytest.fixture
@@ -53,6 +55,7 @@ def ws_client(redis_server):
     from app.db.session import get_session as get_session_dep
 
     _DB_USERS.clear()
+    _DB_ROWS.clear()
 
     async def override_get_session():
         # Built inside the app's event loop (TestClient runs it in its own thread).
@@ -64,8 +67,10 @@ def ws_client(redis_server):
             for u in _DB_USERS:
                 session.add(
                     User(user_id=u.user_id, tenant_id=u.tenant_id, email=u.email, role=u.role,
-                         hashed_password="x", is_active=True)
+                         hashed_password="x", is_active=True, bu_ids=list(u.bu_ids or []))
                 )
+            for row in _DB_ROWS:
+                session.add(row)
             await session.commit()
             yield session
         await engine.dispose()
@@ -75,11 +80,16 @@ def ws_client(redis_server):
     yield TestClient(fastapi_app)
     fastapi_app.dependency_overrides.pop(get_session_dep, None)
     _DB_USERS.clear()
+    _DB_ROWS.clear()
 
 
-def _user(tenant_id=None, role="analyst", *, in_db=True) -> User:
+def _user(tenant_id=None, role="analyst", *, in_db=True, bu_ids=None) -> User:
     user = User(
-        user_id=uuid.uuid4(), tenant_id=tenant_id or uuid.uuid4(), email=f"ws-{uuid.uuid4().hex[:8]}@example.com", role=role
+        user_id=uuid.uuid4(),
+        tenant_id=tenant_id or uuid.uuid4(),
+        email=f"ws-{uuid.uuid4().hex[:8]}@example.com",
+        role=role,
+        bu_ids=[str(b) for b in (bu_ids or [])],
     )
     if in_db:
         _DB_USERS.append(user)
@@ -308,3 +318,93 @@ async def test_recompute_clears_tenant_metric_cache_only(factory, recompute_env,
     stale = select(func.count()).select_from(MetricsCache).where(MetricsCache.metric_key == "stale")
     assert await test_db.scalar(stale.where(MetricsCache.tenant_id == tenant.tenant_id)) == 0
     assert await test_db.scalar(stale.where(MetricsCache.tenant_id == other.tenant_id)) == 1
+
+
+# ---------------------------------------------------------------------------
+# BU-restricted viewers
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def bu_world(monkeypatch):
+    """Tenant with North/South BUs, one agent in each, and a North-restricted analyst."""
+    import app.services.webhook_recompute as wr
+    from app.db.models import Agent, BusinessUnit
+
+    tenant_id = uuid.uuid4()
+    connector_id = uuid.uuid4()
+    north, south = uuid.uuid4(), uuid.uuid4()
+    _DB_ROWS.extend(
+        [
+            BusinessUnit(bu_id=north, tenant_id=tenant_id, name="North", is_active=True),
+            BusinessUnit(bu_id=south, tenant_id=tenant_id, name="South", is_active=True),
+            Agent(tenant_id=tenant_id, connector_id=connector_id, external_id="a-north", agent_id="a-north", bu_id=north),
+            Agent(tenant_id=tenant_id, connector_id=connector_id, external_id="a-south", agent_id="a-south", bu_id=south),
+        ]
+    )
+    builds: list = []
+
+    async def fake_build(session, tid, date_from, date_to, *, user=None, allowed_bu_ids=None):
+        builds.append(set(allowed_bu_ids or ()))
+        return {"kpis": {"total_today": 2.0}, "queues": [], "feed": [], "scoped_to": sorted(str(b) for b in allowed_bu_ids)}
+
+    monkeypatch.setattr(wr, "_build_live_snapshot", fake_build)
+    return {"tenant_id": tenant_id, "north": north, "south": south, "builds": builds}
+
+
+def _tenant_snapshot(sync_redis, tenant_id, snapshot_at):
+    snap = {"kpis": {"total_today": 99.0}, "queues": [], "feed": [], "snapshot_at": snapshot_at}
+    sync_redis.set(f"tenant:{tenant_id}:live:snapshot", json.dumps(snap))
+    return snap
+
+
+def test_restricted_viewer_initial_snapshot_is_bu_scoped(ws_client, sync_redis, bu_world):
+    _tenant_snapshot(sync_redis, bu_world["tenant_id"], "t1")
+    me = _user(bu_world["tenant_id"], bu_ids=[bu_world["north"]])
+    with ws_client.websocket_connect(f"{WS_URL}?token={_access_token(me)}") as ws:
+        msg = ws.receive_json()
+    assert msg["type"] == "snapshot"
+    assert msg["payload"]["scoped_to"] == [str(bu_world["north"])]
+    assert msg["payload"]["kpis"]["total_today"] == 2.0  # not the tenant-wide 99
+
+
+def test_restricted_viewer_never_receives_tenant_wide_updates(ws_client, sync_redis, bu_world):
+    tid = bu_world["tenant_id"]
+    _tenant_snapshot(sync_redis, tid, "t1")
+    me = _user(tid, bu_ids=[bu_world["north"]])
+    with ws_client.websocket_connect(f"{WS_URL}?token={_access_token(me)}") as ws:
+        ws.receive_json()
+        _wait_for_subscriber(sync_redis, _channel(tid))
+        snap = _tenant_snapshot(sync_redis, tid, "t2")  # recompute stores, then publishes
+        sync_redis.publish(_channel(tid), json.dumps({"type": "snapshot", "payload": snap}))
+        sync_redis.publish(_channel(tid), json.dumps({"type": "kpi_update", "payload": {"kpis": snap["kpis"]}}))
+        sync_redis.publish(_channel(tid), "plain text")
+        first, second = ws.receive_json(), ws.receive_json()
+    assert first["type"] == "snapshot" and first["payload"]["scoped_to"] == [str(bu_world["north"])]
+    assert second["type"] == "kpi_update" and second["payload"] == {"kpis": {"total_today": 2.0}}
+    assert len(bu_world["builds"]) == 2  # initial + one rebuild for t2 (kpi_update hit the cache)
+
+
+def test_restricted_viewer_only_gets_new_interactions_from_their_bus(ws_client, sync_redis, bu_world):
+    tid = bu_world["tenant_id"]
+    _tenant_snapshot(sync_redis, tid, "t1")
+    me = _user(tid, bu_ids=[bu_world["north"]])
+    with ws_client.websocket_connect(f"{WS_URL}?token={_access_token(me)}") as ws:
+        ws.receive_json()
+        _wait_for_subscriber(sync_redis, _channel(tid))
+        for agent in ("a-south", None, "a-north"):
+            sync_redis.publish(
+                _channel(tid), json.dumps({"type": "new_interaction", "payload": {"agent_id": agent, "id": agent}})
+            )
+        msg = ws.receive_json()
+    assert msg == {"type": "new_interaction", "payload": {"agent_id": "a-north", "id": "a-north"}}
+
+
+def test_unrestricted_viewer_still_gets_the_tenant_stream(ws_client, sync_redis, bu_world):
+    tid = bu_world["tenant_id"]
+    _tenant_snapshot(sync_redis, tid, "t1")
+    me = _user(tid)  # no BU restriction
+    with ws_client.websocket_connect(f"{WS_URL}?token={_access_token(me)}") as ws:
+        first = ws.receive_json()
+    assert first["payload"]["kpis"]["total_today"] == 99.0
+    assert bu_world["builds"] == []

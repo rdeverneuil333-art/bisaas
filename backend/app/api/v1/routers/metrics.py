@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import require_roles, get_current_user
 from app.db.session import get_redis, get_session
 from app.services.metrics_engine import MetricsEngine, MetricFilters, interaction_handle_seconds
-from app.services.realtime_service import RealtimeService
 from app.services.bu_access_service import BUAccessService
 
 from app.db.models import Interaction, Queue, User as UserModel
@@ -568,13 +567,14 @@ async def realtime(
     rebuild: bool = Query(default=False),
     user: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
     redis=Depends(get_redis),
+    session: AsyncSession = Depends(get_session),
 ) -> dict:
-    if rebuild:
-        from app.services.webhook_recompute import recompute_tenant_live
+    from app.services.webhook_recompute import get_live_snapshot_for_user, recompute_tenant_live
 
+    if rebuild:
         await recompute_tenant_live(user.tenant_id)
-    realtime_service = RealtimeService(redis)
-    snapshot = await realtime_service.get_live_snapshot(user.tenant_id)
+    # BU-restricted users get a snapshot limited to their business units.
+    snapshot = await get_live_snapshot_for_user(session, redis, user)
     return snapshot or {"kpis": {}, "queues": [], "feed": []}
 
 

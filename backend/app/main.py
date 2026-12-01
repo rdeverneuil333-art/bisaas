@@ -23,7 +23,7 @@ from app.core.version import get_app_version
 from app.core.health import check_db, check_redis
 from app.core.logging import configure_logging
 from app.core.security import decode_jwt_rs256
-from app.db.session import create_engine_from_settings, create_redis_from_settings
+from app.db.session import create_engine_from_settings, create_redis_from_settings, dispose_all
 from app.services.scheduler_service import run_scheduled_reports
 
 
@@ -117,8 +117,11 @@ def create_app() -> FastAPI:
         try:
             engine = create_engine_from_settings(get_settings())
             redis = await create_redis_from_settings(get_settings())
-            db_res = await check_db(engine)
-            redis_res = await check_redis(redis)
+            try:
+                db_res = await check_db(engine)
+                redis_res = await check_redis(redis)
+            finally:
+                await redis.close()
             return JSONResponse(
                 {
                     "status": "ready",
@@ -155,4 +158,5 @@ async def start_scheduler():
 @app.on_event("shutdown")
 async def stop_scheduler():
     scheduler.shutdown(wait=False)
+    await dispose_all()
 
