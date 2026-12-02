@@ -50,7 +50,7 @@ INTRO_SECTIONS = [
         "title": "Live vs historical",
         "paragraphs": [
             "Historical (MetricsEngine): user-selected date range. Used by Report Builder, Overview, Dashboard Builder refresh, and most analytics pages. Respects BU / slicer filters when user-scoped.",
-            "Live snapshot (today UTC → now): recomputed on webhooks/simulation. Powers Live Operations, wallboard, and dashboard live overlays via REALTIME_METRIC_MAP.",
+            "Live snapshot (today in the tenant time zone → now): recomputed on webhooks/simulation. Powers Live Operations, wallboard, and dashboard live overlays via REALTIME_METRIC_MAP.",
             "Three SLA definitions on live UI: (1) service_level_realtime — tenant target seconds, inbound, excludes short abandons; (2) sla_today — per-queue targets, answered denominator; (3) sla_bands — met/borderline/missed counts for achievement banner.",
         ],
     },

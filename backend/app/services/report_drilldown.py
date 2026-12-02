@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Interaction, Queue, SavedReport, User as UserModel
 from app.metrics.catalog import METRIC_BY_ID
+from app.services.tenant_time import LocalTime, tenant_zone_name, zone
 from app.services.bu_access_service import BUAccessService
 from app.services.report_service import (
     CATEGORICAL_DIMENSIONS,
@@ -247,7 +248,7 @@ def _parse_datetime(value: Any) -> datetime:
         parsed = value
     else:
         text = str(value).replace("Z", "+00:00")
-        if "T" not in text and len(text) >= 10:
+        if len(text) == 10:
             text = f"{text}T00:00:00+00:00"
         parsed = datetime.fromisoformat(text)
     if parsed.tzinfo is None:
@@ -260,12 +261,21 @@ def _bucket_time_range(
     interval: str,
     date_from: datetime,
     date_to: datetime,
+    tz_name: str = "UTC",
 ) -> Tuple[datetime, datetime]:
+    """Bucket keys are the start of a tenant-local bucket. Keys with an offset are
+    absolute; keys without one (SQLite) are tenant-local wall-clock times."""
     interval = (interval or "hour").lower()
     text = str(bucket_key)
 
     if "T" in text or (len(text) >= 10 and text[4] == "-"):
-        start = _parse_datetime(text)
+        naive_text = text.replace("Z", "+00:00")
+        if "T" not in naive_text and " " not in naive_text:
+            naive_text = f"{naive_text}T00:00:00"
+        parsed = datetime.fromisoformat(naive_text)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=zone(tz_name))
+        start = parsed.astimezone(timezone.utc)
     else:
         try:
             hour = int(float(text))
@@ -280,32 +290,24 @@ def _bucket_time_range(
     if interval == "hour":
         return start, min(start + timedelta(hours=1), date_to)
     if interval == "day":
-        day_start = start.replace(hour=0, minute=0, second=0, microsecond=0)
-        return day_start, min(day_start + timedelta(days=1), date_to)
+        return start, min(start + timedelta(days=1), date_to)
     if interval == "week":
         return start, min(start + timedelta(weeks=1), date_to)
     return start, min(start + timedelta(hours=1), date_to)
 
 
-def _apply_time_dimension_filter(stmt, group_by: str, dim_value: Any, session: AsyncSession):
+def _apply_time_dimension_filter(stmt, group_by: str, dim_value: Any, session: AsyncSession, local: "LocalTime"):
+    """Rows in the same tenant-local bucket the report row was grouped into."""
     dialect = session.bind.dialect.name
     if group_by == "hour":
         hour = int(float(str(dim_value)))
-        if dialect == "sqlite":
-            return stmt.where(func.strftime("%H", Interaction.started_at) == f"{hour:02d}")
-        return stmt.where(cast(func.extract("hour", Interaction.started_at), Integer) == hour)
-    if group_by == "date":
-        day_start = _parse_datetime(dim_value)
-        day_end = day_start + timedelta(days=1)
-        return stmt.where(Interaction.started_at >= day_start, Interaction.started_at < day_end)
-
-    bucket = _bucket_expression(group_by, session)
+        return stmt.where(local.hour_of_day(Interaction.started_at) == hour)
+    bucket = _bucket_expression(group_by, session, local)
     if bucket is None:
         return stmt
     if dialect == "sqlite":
         return stmt.where(bucket == str(dim_value))
-    parsed = _parse_datetime(dim_value)
-    return stmt.where(bucket == parsed)
+    return stmt.where(bucket == _parse_datetime(dim_value))
 
 
 def _apply_row_dimension_filters(
@@ -315,7 +317,9 @@ def _apply_row_dimension_filters(
     session: AsyncSession,
     date_from: datetime,
     date_to: datetime,
+    local: Optional["LocalTime"] = None,
 ):
+    local = local or LocalTime(session.bind.dialect.name, "UTC")
     group_by = config.get("group_by")
     if group_by in BLOCKED_GROUP_BY:
         raise HTTPException(
@@ -346,7 +350,7 @@ def _apply_row_dimension_filters(
     elif group_by in TIME_DIMENSIONS:
         dim_value = row_context.get(group_by)
         if dim_value is not None and dim_value != "":
-            stmt = _apply_time_dimension_filter(stmt, group_by, dim_value, session)
+            stmt = _apply_time_dimension_filter(stmt, group_by, dim_value, session, local)
     elif group_by in (None, "summary") and row_context.get("bucket"):
         interval = config.get("trend_interval") or "hour"
         if interval not in VALID_TREND_INTERVALS:
@@ -356,6 +360,7 @@ def _apply_row_dimension_filters(
             interval,
             date_from,
             date_to,
+            local.tz_name,
         )
         stmt = stmt.where(Interaction.started_at >= bucket_start, Interaction.started_at < bucket_end)
 
@@ -471,7 +476,8 @@ async def get_report_drilldown(
     if needs_queue:
         stmt = stmt.select_from(Interaction).join(Queue, _queue_join())
     stmt = _apply_report_filters(stmt, tenant_id, date_from, date_to, config)
-    stmt = _apply_row_dimension_filters(stmt, config, row_context, session, date_from, date_to)
+    local = LocalTime(session.bind.dialect.name, await tenant_zone_name(session, tenant_id), date_from)
+    stmt = _apply_row_dimension_filters(stmt, config, row_context, session, date_from, date_to, local)
     if preds:
         stmt = stmt.where(*preds)
 

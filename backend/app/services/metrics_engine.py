@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Campaign, Disposition, Interaction, MetricsCache, Queue, Tenant, User as UserModel
+from app.services.tenant_time import LocalTime, tenant_zone_name
 from app.services.bu_access_service import BUAccessService
 
 
@@ -71,6 +72,7 @@ class MetricsEngine:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
         self._bu = BUAccessService()
+        self._local: LocalTime | None = None
 
     def _round_rate(self, value: float) -> float:
         q = decimal.Decimal(str(value)).quantize(decimal.Decimal(f"1e-{self.RATE_DECIMALS}"))
@@ -278,34 +280,9 @@ class MetricsEngine:
         return None
 
     def _bucket_expression(self, interval: str) -> Any:
-        interval = (interval or "hour").lower()
-        dialect = self.session.bind.dialect.name
-        if dialect == "postgresql":
-            if interval == "30min":
-                minute = cast(func.extract("minute", Interaction.started_at), Integer)
-                half_hour_slot = cast(minute / 30, Integer)
-                offset_mins = half_hour_slot * 30
-                return func.date_trunc("hour", Interaction.started_at) + func.make_interval(
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    offset_mins,
-                    0,
-                )
-            if interval == "hour":
-                return func.date_trunc("hour", Interaction.started_at)
-            if interval == "day":
-                return func.date_trunc("day", Interaction.started_at)
-            return func.date_trunc("week", Interaction.started_at)
-
-        # SQLite fallback for unit tests.
-        if interval in ("30min", "hour"):
-            return func.strftime("%Y-%m-%dT%H:00:00", Interaction.started_at)
-        if interval == "day":
-            return func.strftime("%Y-%m-%d", Interaction.started_at)
-        return func.strftime("%G-W%V", Interaction.started_at)
+        """Start of the tenant-local bucket (30min, hour, day, week) for each interaction."""
+        assert self._local is not None, "tenant time zone not loaded"
+        return self._local.bucket(Interaction.started_at, interval or "hour")
 
     async def _volume_trend_grouped_by_queue(
         self,
@@ -345,15 +322,9 @@ class MetricsEngine:
         }
 
     def _heatmap_cols(self) -> Tuple[Any, Any]:
-        dialect = self.session.bind.dialect.name
-        if dialect == "postgresql":
-            hour_col = cast(func.extract("hour", Interaction.started_at), Integer)
-            dow_col = cast(func.extract("dow", Interaction.started_at), Integer)  # 0..6
-            return dow_col, hour_col
-
-        hour_col = cast(func.strftime("%H", Interaction.started_at), Integer)
-        dow_col = cast(func.strftime("%w", Interaction.started_at), Integer)  # 0..6
-        return dow_col, hour_col
+        """Tenant-local day of week (0 = Sunday) and hour of day."""
+        assert self._local is not None, "tenant time zone not loaded"
+        return self._local.day_of_week(Interaction.started_at), self._local.hour_of_day(Interaction.started_at)
 
     async def compute(
         self,
@@ -399,6 +370,11 @@ class MetricsEngine:
         *,
         user: UserModel | None = None,
     ) -> float | dict:
+        self._local = LocalTime(
+            self.session.bind.dialect.name,
+            await tenant_zone_name(self.session, tenant_id),
+            filters.date_from,
+        )
         preds = self._interaction_predicates(tenant_id, filters)
         base_stmt = select(func.count(literal(1))).select_from(Interaction).where(*preds)
         if user is not None:
@@ -1033,7 +1009,7 @@ class MetricsEngine:
                 if series_group_by == "queue" and interval in ("30min", "hour", "day", "week"):
                     return await self._volume_trend_grouped_by_queue(filters, preds, user, interval)
 
-                ungrouped_interval = interval if interval in ("hour", "day", "week") else "hour"
+                ungrouped_interval = interval
                 ungrouped_bucket = self._bucket_expression(ungrouped_interval)
                 stmt = (
                     select(ungrouped_bucket.label("bucket"), func.count(literal(1)).label("value"))

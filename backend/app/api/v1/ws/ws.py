@@ -15,7 +15,7 @@ from app.core.security import decode_jwt_rs256
 from app.db.models import User as UserModel
 from app.db.session import create_redis_from_settings, get_session
 from app.services.realtime_service import RealtimeService
-from app.services.webhook_recompute import agent_in_bus, allowed_live_bu_ids, get_live_snapshot_for_user
+from app.services.webhook_recompute import allowed_live_bu_ids, interaction_in_bus, get_live_snapshot_for_user
 
 ws_router = APIRouter(tags=["ws"])
 
@@ -152,7 +152,7 @@ async def live_ws(websocket: WebSocket, session: AsyncSession = Depends(get_sess
                     elif event_type == "new_interaction":
                         event_payload = parsed.get("payload") or {}
                         try:
-                            visible = await agent_in_bus(session, tenant_id, event_payload.get("agent_id"), allowed_bu_ids)
+                            visible = await interaction_in_bus(session, tenant_id, event_payload, allowed_bu_ids)
                         finally:
                             await session.rollback()
                         if visible:

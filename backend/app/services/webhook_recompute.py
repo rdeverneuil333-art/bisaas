@@ -14,7 +14,7 @@ from app.core.config import get_settings
 from app.db.session import create_engine_from_settings, create_redis_from_settings
 from app.db.session import create_session_factory
 from app.db.models import Agent, Interaction, MetricsCache, Queue, Tenant
-from app.services.bu_access_service import BUAccessService
+from app.services.bu_access_service import BUAccessService, interaction_bu_condition
 from app.services.metrics_engine import MetricFilters, MetricsEngine
 from app.services.realtime_service import RealtimeService
 
@@ -70,20 +70,12 @@ def _queue_join() -> Any:
 
 def _ix_scope(tenant_id: uuid.UUID, allowed_bu_ids: Optional[Set[uuid.UUID]]) -> tuple:
     """WHERE conditions limiting Interaction rows to the tenant and, for BU-restricted
-    viewers, to interactions handled by an agent in an allowed BU. Same rule as
+    viewers, to interactions whose agent or queue is in an allowed BU. Same rule as
     BUAccessService.apply_bu_filter, so live numbers match reports and metrics."""
     conds: tuple = (Interaction.tenant_id == tenant_id,)
     if allowed_bu_ids is None:
         return conds
-    agent_in_bu = exists(
-        select(1).select_from(Agent).where(
-            Agent.tenant_id == Interaction.tenant_id,
-            Agent.connector_id == Interaction.connector_id,
-            Agent.external_id == Interaction.agent_id,
-            Agent.bu_id.in_(list(allowed_bu_ids)),
-        )
-    )
-    return conds + (Interaction.agent_id.isnot(None), agent_in_bu)
+    return conds + (interaction_bu_condition(allowed_bu_ids),)
 
 
 def _feed_row_from_interaction(row: Interaction) -> Dict[str, Any]:
@@ -129,9 +121,9 @@ def build_new_interaction_event_payload(
     started_at = getattr(interaction, "started_at", None)
     return {
         "interaction_id": str(interaction_id),
-        # Used by /ws/live to forward the event only to viewers allowed to see this agent's BU.
         "agent_id": getattr(interaction, "agent_id", None),
         "agent_name": getattr(interaction, "agent_name", None),
+        "queue_id": getattr(interaction, "queue_id", None),
         "queue_name": getattr(interaction, "queue_name", None),
         "channel": getattr(interaction, "channel", None),
         "direction": getattr(interaction, "direction", None),
@@ -174,7 +166,14 @@ async def _build_agents_presence(
     *,
     agent_cap: int | None,
     allowed_bu_ids: Optional[Set[uuid.UUID]] = None,
+    since: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
+    """Agent status from contact records. "On call" = an open, agent-connected contact
+    that started since ``since`` (tenant midnight), however long it has run.
+
+    ACW is approximate: Amazon Connect only reports AfterContactWorkDuration in the
+    final contact record, after ACW has ended. Exact live states need the agent
+    event stream, which is not ingested."""
     agents_stmt = (
         select(Agent.external_id, Agent.name, Agent.team_name)
         .where(Agent.tenant_id == tenant_id, Agent.is_active.is_(True))
@@ -190,7 +189,7 @@ async def _build_agents_presence(
         select(Interaction.agent_id)
         .where(
             *_ix_scope(tenant_id, allowed_bu_ids),
-            Interaction.started_at >= func.now() - text("interval '5 minutes'"),
+            *((Interaction.started_at >= since,) if since is not None else ()),
             _on_call_sql(),
             Interaction.agent_id.isnot(None),
         )
@@ -263,12 +262,21 @@ async def _build_team_queue_breakdown(
 ) -> List[Dict[str, Any]]:
     queued_cond = _waiting_in_queue_sql()
     bridged_cond = _on_call_sql()
-    team_expr = func.coalesce(Interaction.team_name, "Unassigned")
+    team_expr = func.coalesce(Interaction.team_name, Agent.team_name, "Unassigned")
     stmt = (
         select(
             team_expr.label("team_name"),
             func.sum(case((queued_cond, 1), else_=0)).label("queued"),
             func.sum(case((bridged_cond, 1), else_=0)).label("bridged"),
+        )
+        .select_from(Interaction)
+        .outerjoin(
+            Agent,
+            and_(
+                Agent.tenant_id == Interaction.tenant_id,
+                Agent.connector_id == Interaction.connector_id,
+                Agent.external_id == Interaction.agent_id,
+            ),
         )
         .where(
             *_ix_scope(tenant_id, allowed_bu_ids),
@@ -480,7 +488,7 @@ async def _build_live_snapshot(
     if dialect == "sqlite":
         longest_wait_expr = func.max(
             case(
-                (Interaction.ended_at.is_(None), Interaction.queue_time_seconds),
+                (_waiting_in_queue_sql(), Interaction.queue_time_seconds),
                 else_=0,
             )
         ).label("longest_wait")
@@ -488,7 +496,7 @@ async def _build_live_snapshot(
         longest_wait_expr = func.max(
             case(
                 (
-                    Interaction.ended_at.is_(None),
+                    _waiting_in_queue_sql(),
                     func.extract("epoch", func.now() - Interaction.started_at),
                 ),
                 else_=0,
@@ -514,6 +522,7 @@ async def _build_live_snapshot(
                     case(
                         (
                             and_(
+                                Interaction.direction == "inbound",
                                 Interaction.answered_at.isnot(None),
                                 Interaction.queue_time_seconds.isnot(None),
                                 Interaction.queue_time_seconds <= _effective_sla_seconds(realtime_sla_seconds),
@@ -525,11 +534,14 @@ async def _build_live_snapshot(
                 )
                 * 100.0
                 / func.nullif(
-                    func.sum(case((Interaction.answered_at.isnot(None), 1), else_=0)),
+                    func.sum(
+                        case((and_(Interaction.direction == "inbound", Interaction.answered_at.isnot(None)), 1), else_=0)
+                    ),
                     0,
                 )
             ).label("sla_pct"),
-            func.count(func.distinct(Interaction.agent_id)).label("agents_on_call"),
+            # Agents currently connected to a contact from this queue, not every agent seen today.
+            func.count(func.distinct(case((_on_call_sql(), Interaction.agent_id), else_=None))).label("agents_on_call"),
         )
         .select_from(Interaction)
         .outerjoin(Queue, queue_join)
@@ -584,7 +596,7 @@ async def _build_live_snapshot(
         agent_cap = None
 
     agents_presence = await _build_agents_presence(
-        session, tenant_id, agent_cap=agent_cap, allowed_bu_ids=allowed_bu_ids
+        session, tenant_id, agent_cap=agent_cap, allowed_bu_ids=allowed_bu_ids, since=date_from
     )
     agent_status_counts = _agent_status_counts(agents_presence)
     agents_enabled = len(agents_presence)
@@ -619,15 +631,17 @@ async def _build_live_snapshot(
         Interaction.queue_time_seconds <= sla_sec,
     )
 
+    # Answered and ASA use the same population as offered (inbound), so answered <= offered.
+    inbound_answered = and_(Interaction.direction == "inbound", Interaction.answered_at.isnot(None))
     agg_stmt = (
         select(
             func.sum(case((Interaction.direction == "inbound", 1), else_=0)).label("calls_offered"),
-            func.sum(case((Interaction.answered_at.isnot(None), 1), else_=0)).label("calls_answered"),
+            func.sum(case((inbound_answered, 1), else_=0)).label("calls_answered"),
             func.sum(case((short_abandon_cond, 1), else_=0)).label("short_abandoned"),
             func.sum(case((true_abandon_cond, 1), else_=0)).label("true_abandoned"),
             func.avg(
                 case(
-                    (Interaction.answered_at.isnot(None), Interaction.queue_time_seconds),
+                    (inbound_answered, Interaction.queue_time_seconds),
                     else_=None,
                 )
             ).label("avg_speed_of_answer"),
@@ -776,17 +790,34 @@ async def get_live_snapshot_for_user(session: AsyncSession, redis: Any, user: An
     return snapshot
 
 
-async def agent_in_bus(session: AsyncSession, tenant_id: uuid.UUID, agent_external_id: Any, allowed_bu_ids: Set[uuid.UUID]) -> bool:
-    if not agent_external_id:
-        return False
-    row = await session.execute(
-        select(Agent.external_id).where(
+async def interaction_in_bus(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    payload: Dict[str, Any],
+    allowed_bu_ids: Set[uuid.UUID],
+) -> bool:
+    """Whether a new_interaction event is visible to a viewer limited to ``allowed_bu_ids``.
+
+    Same rule as ``interaction_bu_condition``: an agent's contact belongs to the
+    agent's BU; a contact with no agent belongs to its queue's BU.
+    """
+    allowed = list(allowed_bu_ids)
+    agent_id = payload.get("agent_id")
+    if agent_id:
+        stmt = select(Agent.external_id).where(
             Agent.tenant_id == tenant_id,
-            Agent.external_id == str(agent_external_id),
-            Agent.bu_id.in_(list(allowed_bu_ids)),
-        ).limit(1)
-    )
-    return row.first() is not None
+            Agent.external_id == str(agent_id),
+            Agent.bu_id.in_(allowed),
+        )
+    elif payload.get("queue_id"):
+        stmt = select(Queue.external_id).where(
+            Queue.tenant_id == tenant_id,
+            Queue.external_id == str(payload["queue_id"]),
+            Queue.bu_id.in_(allowed),
+        )
+    else:
+        return False
+    return (await session.execute(stmt.limit(1))).first() is not None
 
 
 async def recompute_tenant_live(tenant_id: uuid.UUID, *, new_interaction: Dict[str, Any] | None = None) -> None:

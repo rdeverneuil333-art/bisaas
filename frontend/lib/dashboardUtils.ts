@@ -1,12 +1,52 @@
 import { formatDuration, formatInTenantTimezone, formatPercent } from "@/lib/utils";
+import { useTenantStore } from "@/stores/tenantStore";
 
 export { decodeJwtExp, isTokenValid } from "@/lib/jwtUtils";
 
-export function todayRangeIso(): { date_from: string; date_to: string } {
+/** Wall-clock parts of `date` in IANA zone `timeZone`. */
+export function zonedParts(date: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(date);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  return { year: get("year"), month: get("month"), day: get("day"), hour: get("hour"), minute: get("minute"), second: get("second") };
+}
+
+function zoneOffsetMs(date: Date, timeZone: string): number {
+  const p = zonedParts(date, timeZone);
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return asUtc - Math.floor(date.getTime() / 1000) * 1000;
+}
+
+/** The instant of local midnight, in `timeZone`, of the day containing `now`. */
+export function zonedMidnight(now: Date, timeZone: string): Date {
+  const p = zonedParts(now, timeZone);
+  const guess = Date.UTC(p.year, p.month - 1, p.day);
+  let instant = guess - zoneOffsetMs(new Date(guess), timeZone);
+  instant = guess - zoneOffsetMs(new Date(instant), timeZone);
+  return new Date(instant);
+}
+
+function tenantTimezone(): string {
+  return useTenantStore.getState().tenant?.timezone || "UTC";
+}
+
+/** Current hour (0-23) in the tenant's time zone; hourly live buckets use tenant hours. */
+export function tenantHour(now: Date = new Date(), timeZone: string = tenantTimezone()): number {
+  return zonedParts(now, timeZone).hour;
+}
+
+/** Tenant-local midnight to now, the same "today" the live snapshot and backend use. */
+export function todayRangeIso(timeZone: string = tenantTimezone()): { date_from: string; date_to: string } {
   const now = new Date();
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  return { date_from: start.toISOString(), date_to: now.toISOString() };
+  return { date_from: zonedMidnight(now, timeZone).toISOString(), date_to: now.toISOString() };
 }
 
 export function performanceTextClass(

@@ -370,7 +370,7 @@ export const HELP_GUIDE_CHAPTERS: HelpGuideChapter[] = [
         ],
         bullets: [
           "85 historical metrics from the MetricsEngine catalog (date-range analytics)",
-          "27 live metrics for Live Operations (today UTC → now)",
+          "27 live metrics for Live Operations (today in the tenant time zone → now)",
           "Canonical definitions: AHT = talk + hold + wrap; Calls Offered = inbound only; live Service Level capped at 100%",
           "Three SLA definitions on live UI: Service Level (Live), SLA Today (Historical), and SLA bands",
           "Dashboard Builder live overlay mappings (historical metric → live KPI key)",
