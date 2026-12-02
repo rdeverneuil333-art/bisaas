@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.metrics.definitions import live_contact_condition
 from app.core.security import require_roles
 from app.db.models import Campaign, CampaignContact, Interaction, User as UserModel
 from app.db.session import get_session
@@ -345,7 +346,8 @@ async def campaign_agents(
     outbound_preds = engine._outbound_predicates(user.tenant_id, filters)
     conversion_names = await engine._disposition_names_for_category(user.tenant_id, "conversion")
 
-    contacts_expr = func.sum(case((Interaction.answered_at.isnot(None), 1), else_=0))
+    # Live answers only: voicemail is not a contact.
+    contacts_expr = func.sum(case((live_contact_condition(), 1), else_=0))
     rpc_expr = func.sum(case((Interaction.right_party_contact.is_(True), 1), else_=0))
     converted_expr = (
         func.sum(

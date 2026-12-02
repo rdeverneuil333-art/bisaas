@@ -14,6 +14,7 @@ import boto3
 from botocore.exceptions import ClientError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.metrics.dial_outcome import UNANSWERED_OUTCOMES, classify_dial_outcome
 
 from .base import BaseConnector, NormalisedAgent, NormalisedInteraction, _to_datetime
 
@@ -200,6 +201,17 @@ class AmazonConnectConnector(BaseConnector):
         amd_status = str(contact.get("AnsweringMachineDetectionStatus") or "").upper()
         if amd_status in VOICEMAIL_AMD_STATUSES:
             updates["voicemail"] = True
+
+        if normalised.is_final and normalised.direction_known and normalised.direction == "outbound":
+            outcome = classify_dial_outcome(
+                connected=normalised.answered_at is not None,
+                disconnect_reason=normalised.disconnect_reason,
+                amd_status=amd_status,
+            )
+            updates["dial_outcome"] = outcome
+            if outcome in UNANSWERED_OUTCOMES and normalised.answered_at is not None:
+                # Connected to a busy or invalid-number tone, or a fax machine: nobody answered.
+                updates.update(answered_at=None, abandoned=True)
 
         disposition = self._attribute(attributes, "disposition_attribute", DEFAULT_DISPOSITION_ATTRIBUTE)
         if disposition:

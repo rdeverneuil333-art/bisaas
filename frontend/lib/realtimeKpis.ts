@@ -21,12 +21,21 @@ export type SnapshotKpis = {
   short_abandon_threshold?: number;
   queued_now?: number;
   agents_enabled?: number;
+  service_level_method?: string;
+  /** service_level_realtime__<method> and sla_today__<method>, one per Service Level calculation. */
+  [key: `${string}__${string}`]: number | undefined;
 };
 
 export function mapKpisToLiveMetrics(
   kpis: SnapshotKpis
 ): Record<string, number | string | null> {
+  // Every Service Level calculation, so each view can show the one its viewer selected.
+  const perMethod: Record<string, number> = {};
+  for (const [k, v] of Object.entries(kpis)) {
+    if (k.includes("__") && typeof v === "number") perMethod[k] = v;
+  }
   return {
+    ...perMethod,
     calls_today: Number(kpis.total_today ?? 0),
     calls_active: Number(kpis.active_now ?? 0),
     abandon_rate_today: Number(kpis.abandon_rate_today ?? 0),

@@ -15,7 +15,9 @@ from app.services.tenant_time import local_day_bounds, tenant_zone_name
 from app.services.metrics_engine import MetricsEngine, MetricFilters, interaction_handle_seconds
 from app.services.bu_access_service import BUAccessService
 
-from app.db.models import Interaction, Queue, User as UserModel
+from app.db.models import Interaction, Queue, Tenant, User as UserModel
+from app.metrics.definitions import abandon_rate_expr, abandon_sums, elapsed_hours, short_abandon_threshold
+from app.metrics.service_level import method_options, resolve_method, sl_all_methods, sl_sums, tenant_default_method
 from app.metrics.catalog import get_catalog_payload
 
 
@@ -34,6 +36,7 @@ async def summary(
     queue_ids: Optional[List[str]] = Query(default=None),
     channels: Optional[List[str]] = Query(default=None),
     connector_ids: Optional[List[str]] = Query(default=None),
+    service_level_method: Optional[str] = Query(default=None, pattern="^(answered|offered|offered_minus_short)$"),
     user: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
@@ -46,6 +49,7 @@ async def summary(
         connector_ids=connector_ids,
         teams=None,
         group_by=None,
+        service_level_method=service_level_method,
     )
     engine = MetricsEngine(session)
     kpis = {
@@ -61,6 +65,19 @@ async def summary(
         "repeat_contact_rate": await engine.compute("repeat_contact_rate", user.tenant_id, filters, user=user),
     }
     return {"kpis": kpis}
+
+
+@router.get("/service-level-methods")
+async def service_level_methods(
+    user: UserModel = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> Dict[str, Any]:
+    """The Service Level calculations a view can select, and the tenant default."""
+    tenant = await session.get(Tenant, user.tenant_id)
+    return {
+        "options": method_options(),
+        "default": tenant_default_method((tenant.settings or {}) if tenant else {}),
+    }
 
 
 def _default_today_range(tz_name: str = "UTC") -> tuple[datetime, datetime]:
@@ -162,6 +179,7 @@ async def trend(
     channels: Optional[List[str]] = Query(default=None),
     connector_ids: Optional[List[str]] = Query(default=None),
     teams: Optional[List[str]] = Query(default=None),
+    service_level_method: Optional[str] = Query(default=None, pattern="^(answered|offered|offered_minus_short)$"),
     user: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
     session: AsyncSession = Depends(get_session),
 ) -> List[Dict[str, Any]]:
@@ -175,6 +193,7 @@ async def trend(
         teams=teams,
         group_by=group_by,
         trend_interval=interval,
+        service_level_method=service_level_method,
     )
     engine = MetricsEngine(session)
     result = await engine.compute(
@@ -377,7 +396,7 @@ async def agents_metrics(
     _: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
     session: AsyncSession = Depends(get_session),
 ) -> List[Dict[str, Any]]:
-    hours = max((date_to - date_from).total_seconds() / 3600.0, 1e-9)
+    hours = max(elapsed_hours(date_from, date_to), 1e-9)
     bu = BUAccessService()
     connector_uuid_filter = [uuid.UUID(c) for c in connector_ids] if connector_ids else None
 
@@ -459,11 +478,14 @@ async def queues_metrics(
     connector_ids: Optional[List[str]] = Query(default=None),
     queue_ids: Optional[List[str]] = Query(default=None),
     channels: Optional[List[str]] = Query(default=None),
+    service_level_method: Optional[str] = Query(default=None, pattern="^(answered|offered|offered_minus_short)$"),
     user: UserModel = Depends(get_current_user),
     _: UserModel = Depends(require_roles("admin", "supervisor", "analyst", "viewer")),
     session: AsyncSession = Depends(get_session),
 ) -> List[Dict[str, Any]]:
-    hours = max((date_to - date_from).total_seconds() / 3600.0, 1e-9)
+    tenant = await session.get(Tenant, user.tenant_id)
+    sl_method = resolve_method(service_level_method, (tenant.settings or {}) if tenant else {})
+    hours = max(elapsed_hours(date_from, date_to), 1e-9)
     bu = BUAccessService()
     connector_uuid_filter = [uuid.UUID(c) for c in connector_ids] if connector_ids else None
     queue_join = and_(
@@ -474,19 +496,9 @@ async def queues_metrics(
 
     answered_count = func.sum(case((Interaction.answered_at.isnot(None), 1), else_=0))
     inbound_offered = func.sum(case((Interaction.direction == "inbound", 1), else_=0))
-    sla_met = func.sum(
-        case(
-            (
-                and_(
-                    Interaction.answered_at.isnot(None),
-                    Interaction.queue_time_seconds.isnot(None),
-                    Interaction.queue_time_seconds <= Queue.sla_target_seconds,
-                ),
-                1,
-            ),
-            else_=0,
-        )
-    )
+    sl = sl_sums(Queue.sla_target_seconds, Queue.short_abandon_seconds)
+    tenant_short = int(((tenant.settings or {}) if tenant else {}).get("short_abandon_seconds") or 10)
+    ab = abandon_sums(short_abandon_threshold(tenant_short))
 
     handle_seconds = interaction_handle_seconds()
     completed_handle = case(
@@ -508,12 +520,12 @@ async def queues_metrics(
             func.max(Queue.channel).label("channel"),
             inbound_offered.label("calls_offered"),
             answered_count.label("calls_answered"),
-            func.sum(case((Interaction.abandoned.is_(True), 1), else_=0)).label("calls_abandoned"),
-            (
-                func.sum(case((Interaction.abandoned.is_(True), 1), else_=0)) * 100.0 / func.nullif(func.count(), 0)
-            ).label("abandon_rate"),
+            func.sum(
+                case((and_(Interaction.direction == "inbound", Interaction.abandoned.is_(True)), 1), else_=0)
+            ).label("calls_abandoned"),
+            abandon_rate_expr(ab).label("abandon_rate"),
             func.avg(Interaction.queue_time_seconds).label("avg_speed_of_answer"),
-            (sla_met * 100.0 / func.nullif(answered_count, 0)).label("service_level"),
+            *[v.label(f"sl_{k}") for k, v in sl.items()],
             func.max(Queue.sla_target_seconds).label("sla_target_seconds"),
             func.avg(completed_handle).label("avg_handle_time"),
             (func.count() / hours).label("throughput_per_hour"),
@@ -542,6 +554,7 @@ async def queues_metrics(
     for row in rows:
         if row["queue_id"] is None:
             continue
+        q_sl = sl_all_methods(*(float(row[f"sl_{k}"] or 0) for k in ("met", "answered", "offered", "short")))
         out.append(
             {
                 "queue_id": row["queue_id"],
@@ -552,7 +565,9 @@ async def queues_metrics(
                 "calls_abandoned": int(row["calls_abandoned"] or 0),
                 "abandon_rate": round(float(row["abandon_rate"] or 0), 1),
                 "avg_speed_of_answer": float(row["avg_speed_of_answer"] or 0),
-                "service_level": round(float(row["service_level"] or 0), 1),
+                "service_level": round(q_sl[sl_method] or 0.0, 1),
+                "service_level_method": sl_method,
+                **{f"service_level__{m}": round(v or 0.0, 1) for m, v in q_sl.items()},
                 "sla_target_seconds": int(row["sla_target_seconds"] or 20),
                 "avg_handle_time": float(row["avg_handle_time"] or 0),
                 "throughput_per_hour": round(float(row["throughput_per_hour"] or 0), 2),

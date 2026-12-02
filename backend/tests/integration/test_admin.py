@@ -265,7 +265,8 @@ async def test_realtime_settings_round_trip_and_validation(client, org, monkeypa
     h = org["headers"]
     body = {"realtime_sla_seconds": 30, "realtime_sla_percent": 90.0, "short_abandon_seconds": 5}
     assert (await client.put("/api/v1/admin/tenant/realtime-settings", json=body, headers=h)).status_code == 200
-    assert (await client.get("/api/v1/admin/tenant/realtime-settings", headers=h)).json() == body
+    # Omitting service_level_method keeps the default calculation.
+    assert (await client.get("/api/v1/admin/tenant/realtime-settings", headers=h)).json() == {**body, "service_level_method": "answered"}
     assert recomputed == [org["tenant"].tenant_id]
     bad = {**body, "realtime_sla_percent": 150}
     assert (await client.put("/api/v1/admin/tenant/realtime-settings", json=bad, headers=h)).status_code == 422

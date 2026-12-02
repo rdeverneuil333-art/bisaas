@@ -21,6 +21,8 @@ import { SectionHeader } from "@/components/ui/SectionHeader";
 import { DateRangePicker } from "@/components/layout/DateRangePicker";
 import { formatDuration } from "@/lib/utils";
 import { CalendarRange } from "lucide-react";
+import { ServiceLevelMethodSelect } from "@/components/metrics/ServiceLevelMethodSelect";
+import { useServiceLevelMethod } from "@/hooks/useServiceLevelMethod";
 
 type AgentRow = Record<string, unknown>;
 
@@ -53,6 +55,7 @@ export default function ExecutiveOverviewPage() {
   const connectors = useTenantStore((s) => s.connectors);
   const queues = useTenantStore((s) => s.queues);
   const [selectedAgent, setSelectedAgent] = useState<AgentRow | null>(null);
+  const { option: slOption } = useServiceLevelMethod();
 
   const { values, setSlicerValue, clearAll, toApiParams, hasActiveSlicers } = usePageSlicers([
     ...SLICER_KEYS,
@@ -137,7 +140,7 @@ export default function ExecutiveOverviewPage() {
     { key: "total_interactions", title: "Total Interactions", unit: "count" as const },
     { key: "abandon_rate", title: "Abandon Rate", unit: "percent" as const },
     { key: "avg_handle_time", title: "Avg Handle Time", unit: "seconds" as const },
-    { key: "service_level", title: "Service Level (SLA%)", unit: "percent" as const },
+    { key: "service_level", title: `Service Level (${slOption.label})`, unit: "percent" as const },
     { key: "csat_avg", title: "CSAT Score", unit: "score" as const },
     { key: "fcr_rate", title: "FCR Rate", unit: "percent" as const },
   ];
@@ -157,6 +160,7 @@ export default function ExecutiveOverviewPage() {
         onClear={clearAll}
         className="-mx-5 mb-0 md:-mx-8"
       />
+      <ServiceLevelMethodSelect className="max-w-sm" />
 
       {noData ? (
         <EmptyState

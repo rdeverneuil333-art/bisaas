@@ -366,6 +366,10 @@ class SimulationEngine:
             interaction.disposition_id = outcome.get("disposition_id")
             interaction.disposition_name = outcome.get("disposition_name")
             interaction.voicemail = outcome.get("disposition_name") == "Voicemail"
+            if interaction.direction == "outbound":
+                interaction.dial_outcome = (
+                    "voicemail" if interaction.voicemail else "answered" if interaction.answered_at else "no_answer"
+                )
             interaction.csat_score = outcome.get("csat_score")
             interaction.nps_score = outcome.get("nps_score")
             interaction.fcr = outcome.get("fcr")
@@ -606,6 +610,15 @@ class SimulationEngine:
                 transferred=random.random() < 0.08,
                 abandoned=abandoned,
                 voicemail=disposition_name == "Voicemail",
+                dial_outcome=(
+                    None
+                    if direction != "outbound"
+                    else "voicemail"
+                    if disposition_name == "Voicemail"
+                    else "answered"
+                    if answered_at is not None
+                    else "no_answer"
+                ),
                 csat_score=csat_score,
                 nps_score=nps_score,
                 resolution_status=resolution_status,

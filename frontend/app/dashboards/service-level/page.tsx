@@ -14,6 +14,9 @@ import {
 } from "recharts";
 import { GaugeChart } from "@/components/charts/GaugeChart";
 import { DashboardShell, KpiTile } from "@/components/dashboards/DashboardShell";
+import { useServiceLevelMethod } from "@/hooks/useServiceLevelMethod";
+import { ServiceLevelMethodSelect } from "@/components/metrics/ServiceLevelMethodSelect";
+import { liveServiceLevel } from "@/lib/serviceLevel";
 import { useRealtimeStore } from "@/stores/realtimeStore";
 import { apiClient } from "@/services/apiClient";
 import {
@@ -27,7 +30,8 @@ import { cn, formatDuration } from "@/lib/utils";
 export default function ServiceLevelPage() {
   const liveMetrics = useRealtimeStore((s) => s.liveMetrics);
   const slaBands = useRealtimeStore((s) => s.slaBands);
-  const slaValue = Number(liveMetrics.service_level_realtime ?? 0);
+  const { method: slMethod, option: slOption } = useServiceLevelMethod();
+  const slaValue = liveServiceLevel(liveMetrics, "service_level_realtime", slMethod);
   const slaTarget = Number(liveMetrics.realtime_sla_percent ?? 80);
   const slaSeconds = Number(liveMetrics.realtime_sla_seconds ?? 20);
   const shortAbandon = Number(liveMetrics.short_abandoned ?? 0);
@@ -36,10 +40,10 @@ export default function ServiceLevelPage() {
   const breachedCount = (slaBands?.missed?.count ?? 0) + trueAbandoned;
 
   const { data: slaTrend = [] } = useQuery({
-    queryKey: ["dash-sla-trend"],
+    queryKey: ["dash-sla-trend", slMethod],
     queryFn: async () => {
       const { data } = await apiClient.get("/metrics/trend", {
-        params: { metric: "sla", interval: "hour", ...todayRangeIso() },
+        params: { metric: "sla", interval: "hour", service_level_method: slMethod, ...todayRangeIso() },
       });
       return (data as { timestamp?: string; key?: string; value: number }[]).map((row) => ({
         hour: String(row.timestamp ?? row.key ?? "").slice(11, 16),
@@ -50,10 +54,10 @@ export default function ServiceLevelPage() {
   });
 
   const { data: queueRows = [] } = useQuery({
-    queryKey: ["dash-queues-sla"],
+    queryKey: ["dash-queues-sla", slMethod],
     queryFn: async () => {
       const { data } = await apiClient.get("/metrics/queues", {
-        params: todayRangeIso(),
+        params: { ...todayRangeIso(), service_level_method: slMethod },
       });
       return (data as {
         queue_name: string;
@@ -77,7 +81,11 @@ export default function ServiceLevelPage() {
   );
 
   return (
-    <DashboardShell title="Service Level" loginPath="/dashboards/service-level">
+    <DashboardShell
+      title="Service Level"
+      loginPath="/dashboards/service-level"
+      headerExtra={<ServiceLevelMethodSelect compact className="w-72" />}
+    >
       <div className="grid h-full min-h-0 gap-2 p-2" style={{ gridTemplateColumns: "35% 65%", gridTemplateRows: "40% 60%" }}>
         <section className="flex flex-col items-center justify-center rounded-lg border border-white/10 bg-white/5 p-3">
           <GaugeChart
@@ -90,6 +98,9 @@ export default function ServiceLevelPage() {
           />
           <p className="mt-1 text-xs text-slate-400">
             Target: {slaTarget}% in {slaSeconds}s
+          </p>
+          <p className="text-[10px] text-slate-500" title={slOption.note}>
+            {slOption.label}
           </p>
           <p className="text-[10px] text-slate-500">
             Short abandon threshold: {Number(liveMetrics.short_abandon_threshold ?? 10)}s

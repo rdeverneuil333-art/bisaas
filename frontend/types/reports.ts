@@ -78,6 +78,8 @@ export interface ReportConfig {
   compare_previous?: boolean;
   trend_interval?: TrendInterval;
   display_mode?: ReportDisplayMode;
+  /** Service Level calculation for this report; omitted = tenant default. */
+  service_level_method?: "answered" | "offered" | "offered_minus_short";
 }
 
 export interface ReportTemplate {

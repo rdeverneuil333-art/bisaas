@@ -4,6 +4,8 @@ export interface DashboardConfig {
   metrics: string[];
   filters?: ReportFilters;
   refresh_interval_seconds?: number;
+  /** Service Level calculation for this dashboard; omitted = tenant default. */
+  service_level_method?: "answered" | "offered" | "offered_minus_short";
 }
 
 export interface DashboardWidget {
@@ -17,6 +19,7 @@ export interface DashboardWidget {
   thresholds?: { value: number; color: string }[];
   data?: { label: string; value: number; color?: string }[];
   realtime_key?: string | null;
+  service_level_method?: string | null;
   error?: boolean;
 }
 
