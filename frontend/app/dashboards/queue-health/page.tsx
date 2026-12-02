@@ -5,6 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Mail, MessageSquare, Phone } from "lucide-react";
 import { LineChart } from "@/components/charts/LineChart";
 import { DashboardShell, KpiTile } from "@/components/dashboards/DashboardShell";
+import { useServiceLevelMethod } from "@/hooks/useServiceLevelMethod";
+import { ServiceLevelMethodSelect } from "@/components/metrics/ServiceLevelMethodSelect";
+import { liveServiceLevel, rowServiceLevel } from "@/lib/serviceLevel";
 import { useRealtimeStore } from "@/stores/realtimeStore";
 import { apiClient } from "@/services/apiClient";
 import {
@@ -26,6 +29,8 @@ function channelIcon(channel: string) {
 export default function QueueHealthPage() {
   const liveMetrics = useRealtimeStore((s) => s.liveMetrics);
   const queueStatuses = useRealtimeStore((s) => s.queueStatuses);
+  const { method: slMethod } = useServiceLevelMethod();
+  const serviceLevel = liveServiceLevel(liveMetrics, "service_level_realtime", slMethod);
   const slaTarget = Number(liveMetrics.realtime_sla_percent ?? 80);
   const slaSeconds = Number(liveMetrics.realtime_sla_seconds ?? 20);
   const range = todayRangeIso();
@@ -78,7 +83,11 @@ export default function QueueHealthPage() {
   });
 
   return (
-    <DashboardShell title="Queue Health Monitor" loginPath="/dashboards/queue-health">
+    <DashboardShell
+      title="Queue Health Monitor"
+      loginPath="/dashboards/queue-health"
+      headerExtra={<ServiceLevelMethodSelect compact className="w-72" />}
+    >
       <div className="grid h-full min-h-0 grid-rows-[25%_50%_25%] gap-2 p-2">
         <section className="grid grid-cols-5 gap-2">
           <KpiTile
@@ -104,10 +113,10 @@ export default function QueueHealthPage() {
           />
           <KpiTile
             label="Service Level Today"
-            value={formatPercentValue(Number(liveMetrics.service_level_realtime ?? 0), 0)}
+            value={formatPercentValue(serviceLevel, 0)}
             metricKey="service_level_realtime"
             valueClassName={performanceTextClass(
-              Number(liveMetrics.service_level_realtime ?? 0),
+              serviceLevel,
               slaTarget
             )}
           />
@@ -132,14 +141,15 @@ export default function QueueHealthPage() {
             )}
           >
             {queueStatuses.map((q) => {
+              const qSla = rowServiceLevel(q, "sla_pct", slMethod);
               const Icon = channelIcon(q.channel);
               const critical =
-                q.sla_pct < slaTarget - 10 || q.longest_wait_seconds > slaSeconds * 3;
-              const barPct = Math.min(100, Math.max(0, q.sla_pct));
+                qSla < slaTarget - 10 || q.longest_wait_seconds > slaSeconds * 3;
+              const barPct = Math.min(100, Math.max(0, qSla));
               const barColor =
-                q.sla_pct >= slaTarget
+                qSla >= slaTarget
                   ? "bg-green-400"
-                  : q.sla_pct >= slaTarget - 5
+                  : qSla >= slaTarget - 5
                     ? "bg-amber-400"
                     : "bg-red-400";
               return (
@@ -147,7 +157,7 @@ export default function QueueHealthPage() {
                   key={q.queue_id}
                   className={cn(
                     "relative flex flex-col rounded-lg border bg-gray-900/60 p-3",
-                    slaBorderClass(q.sla_pct, slaTarget)
+                    slaBorderClass(qSla, slaTarget)
                   )}
                 >
                   {critical && (
@@ -179,10 +189,10 @@ export default function QueueHealthPage() {
                       <p
                         className={cn(
                           "font-semibold",
-                          performanceTextClass(q.sla_pct, slaTarget)
+                          performanceTextClass(qSla, slaTarget)
                         )}
                       >
-                        {formatPercentValue(q.sla_pct, 0)}
+                        {formatPercentValue(qSla, 0)}
                       </p>
                     </div>
                     <div>

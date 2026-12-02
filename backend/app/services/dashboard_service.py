@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import SavedDashboard
+from app.metrics.service_level import SL_METHODS, is_valid_method
 from app.metrics.catalog import METRIC_BY_ID, get_metric_label
 from app.services.tenant_time import local_day_bounds, tenant_zone_name
 from app.services.metrics_engine import MetricFilters, MetricsEngine
@@ -53,6 +54,9 @@ RING_METRICS = frozenset(
         "right_party_contact_rate",
         "outbound_voicemail_rate",
         "outbound_no_answer_rate",
+        "outbound_busy_rate",
+        "outbound_invalid_number_rate",
+        "outbound_network_failure_rate",
         "list_penetration",
         "conversion_rate",
         "voicemail_rate",
@@ -72,6 +76,8 @@ TREND_METRICS = frozenset(
     }
 )
 HEATMAP_METRICS = frozenset({"volume_heatmap", "aht_heatmap", "abandon_heatmap"})
+
+SL_METRIC_IDS = {"service_level", "sla_compliance", "sla_trend"}
 
 REALTIME_METRIC_MAP = {
     "total_interactions": "calls_today",
@@ -102,6 +108,7 @@ def _filters_from_config(config: Dict[str, Any], tz_name: str = "UTC") -> Metric
         channels=raw.get("channels") or None,
         connector_ids=raw.get("connector_ids") or None,
         campaign_ids=raw.get("campaign_ids") or None,
+        service_level_method=config.get("service_level_method") if is_valid_method(config.get("service_level_method")) else None,
     )
 
 
@@ -249,6 +256,14 @@ def build_widget(metric_id: str, raw: Any, filters: Optional[MetricFilters] = No
         # The live snapshot is unfiltered: only an unfiltered widget may be overlaid with it.
         "realtime_key": None if _has_filters(filters) else REALTIME_METRIC_MAP.get(metric_id),
     }
+    if metric_id in SL_METRIC_IDS:
+        method = getattr(filters, "service_level_method", None) if filters is not None else None
+        if method and widget["realtime_key"]:
+            # The live snapshot carries every calculation: overlay the one this dashboard selected.
+            widget["realtime_key"] = f"sla_today__{method}"
+        widget["service_level_method"] = method
+        if method:
+            widget["title"] = f"{label} ({SL_METHODS[method]['label']})"
 
     if widget_type == "donut":
         widget["data"] = _donut_data(raw)

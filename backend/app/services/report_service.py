@@ -23,6 +23,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Agent, Campaign, Interaction, Queue, SavedReport, Tenant
 from app.metrics.catalog import METRIC_BY_ID, get_metric_label, get_metric_unit
+from app.metrics.definitions import (
+    OUTCOME_COUNT_METRICS,
+    OUTCOME_RATE_METRICS,
+    abandon_rate_expr,
+    abandon_sums,
+    dial_condition,
+    dial_outcome_condition,
+    elapsed_hours,
+    escalated_condition,
+    live_contact_condition,
+    short_abandon_threshold,
+)
+from app.metrics.service_level import DEFAULT_SL_METHOD, SL_METHODS, resolve_method, sl_conditions, sl_percent_expr, sl_sums
 from app.services.metrics_engine import MetricFilters, MetricsEngine
 from app.services.tenant_time import LocalTime, tenant_zone_name
 from app.services.bu_access_service import BUAccessService
@@ -295,11 +308,33 @@ def _metric_filters_from_config(
         connector_ids=raw.get("connector_ids") or None,
         campaign_ids=raw.get("campaign_ids") or None,
         trend_interval=trend_interval,
+        service_level_method=config.get("service_level_method") or None,
     )
 
 
+SL_METRIC_IDS = {"service_level", "sla_compliance", "sla_trend"}
+
+
+async def _tenant_short_abandon_default(session: AsyncSession, tenant_id) -> int:
+    tenant = await session.get(Tenant, tenant_id)
+    return int(((tenant.settings or {}) if tenant else {}).get("short_abandon_seconds") or 10)
+
+
+async def report_service_level_method(session: AsyncSession, tenant_id, config: Dict[str, Any]) -> str:
+    """The report's Service Level calculation, or the tenant default."""
+    tenant = await session.get(Tenant, tenant_id)
+    return resolve_method((config or {}).get("service_level_method"), (tenant.settings if tenant else None) or {})
+
+
+# Abandon columns use each queue's short-abandon threshold (outer join, so no row is dropped).
+ABANDON_METRIC_IDS = {"abandon_rate", "abandoned_count", "true_abandon_rate", "true_abandoned_count", "short_abandoned_count"}
+
+
 def _needs_queue_join(metric_names: List[str]) -> bool:
-    return any(METRIC_BY_ID.get(name) and METRIC_BY_ID[name].requires_queue_join for name in metric_names)
+    return any(
+        (METRIC_BY_ID.get(name) and METRIC_BY_ID[name].requires_queue_join) or name in ABANDON_METRIC_IDS
+        for name in metric_names
+    )
 
 
 def _category_label(row: Dict[str, Any], group_by: str) -> str:
@@ -756,11 +791,15 @@ async def run_report_with_chart(
     return _finalize_report_output(report, display_data, chart_config)
 
 
-def _metric_columns(*, hours: float = 1.0) -> Dict[str, Any]:
+def _metric_columns(
+    *, hours: float = 1.0, sl_method: str = DEFAULT_SL_METHOD, short_abandon_default: int = 10
+) -> Dict[str, Any]:
     """SQL aggregate expressions aligned with MetricsEngine definitions."""
     count_all = func.count()
     answered = func.sum(case((Interaction.answered_at.isnot(None), 1), else_=0))
-    abandoned = func.sum(case((Interaction.abandoned.is_(True), 1), else_=0))
+    # Inbound abandons; outbound unanswered calls are No Answer, not abandons.
+    abandoned = func.sum(case((and_(Interaction.direction == "inbound", Interaction.abandoned.is_(True)), 1), else_=0))
+    ab = abandon_sums(short_abandon_threshold(short_abandon_default))
     transferred = func.sum(case((Interaction.transferred.is_(True), 1), else_=0))
     voicemail = func.sum(case((Interaction.voicemail.is_(True), 1), else_=0))
     repeat = func.sum(case((Interaction.repeat_contact.is_(True), 1), else_=0))
@@ -770,47 +809,28 @@ def _metric_columns(*, hours: float = 1.0) -> Dict[str, Any]:
     inbound = func.sum(case((Interaction.direction == "inbound", 1), else_=0))
     outbound = func.sum(case((Interaction.direction == "outbound", 1), else_=0))
     fcr_yes = func.sum(case((Interaction.fcr.is_(True), 1), else_=0))
-    escalations = func.sum(case((Interaction.transfer_count > 1, 1), else_=0))
-    outbound_answered = func.sum(
-        case((and_(Interaction.direction == "outbound", Interaction.answered_at.isnot(None)), 1), else_=0)
-    )
-    rpc = func.sum(
-        case((and_(Interaction.direction == "outbound", Interaction.right_party_contact.is_(True)), 1), else_=0)
-    )
-    outbound_vm = func.sum(
-        case((and_(Interaction.direction == "outbound", Interaction.voicemail.is_(True)), 1), else_=0)
-    )
-    outbound_no_answer = func.sum(
-        case((and_(Interaction.direction == "outbound", Interaction.abandoned.is_(True)), 1), else_=0)
-    )
+    escalations = func.sum(case((escalated_condition(), 1), else_=0))
+    # Contacts reached: answered by a live person; voicemail is not a contact.
+    outbound_answered = func.sum(case((live_contact_condition(), 1), else_=0))
+    # Dials: outbound calls that were placed (never-dialled calls are not dials or attempts).
+    dials = func.sum(case((dial_condition(), 1), else_=0))
+    rpc = func.sum(case((and_(dial_condition(), Interaction.right_party_contact.is_(True)), 1), else_=0))
+    outbound_vm = func.sum(case((and_(dial_condition(), Interaction.voicemail.is_(True)), 1), else_=0))
+    outcome_counts = {
+        outcome: func.sum(case((dial_outcome_condition(outcome), 1), else_=0))
+        for outcome in {*OUTCOME_COUNT_METRICS.values(), *OUTCOME_RATE_METRICS.values()}
+    }
     handle_seconds = (
         func.coalesce(Interaction.talk_time_seconds, 0)
         + func.coalesce(Interaction.hold_time_seconds, 0)
         + func.coalesce(Interaction.wrap_time_seconds, 0)
     )
-    sla_met = func.sum(
-        case(
-            (
-                and_(
-                    Interaction.answered_at.isnot(None),
-                    Interaction.queue_time_seconds.isnot(None),
-                    Interaction.queue_time_seconds <= Queue.sla_target_seconds,
-                ),
-                1,
-            ),
-            else_=0,
-        )
-    )
+    sl = sl_sums(Queue.sla_target_seconds, Queue.short_abandon_seconds)
+    sla_met = sl["met"]
     sla_breached = func.sum(
         case(
-            (
-                and_(
-                    Interaction.answered_at.isnot(None),
-                    Interaction.queue_time_seconds.isnot(None),
-                    Interaction.queue_time_seconds > Queue.sla_target_seconds,
-                ),
-                1,
-            ),
+            (and_(sl_conditions(Queue.sla_target_seconds, Queue.short_abandon_seconds)["answered"],
+                  Interaction.queue_time_seconds > Queue.sla_target_seconds), 1),
             else_=0,
         )
     )
@@ -897,7 +917,7 @@ def _metric_columns(*, hours: float = 1.0) -> Dict[str, Any]:
         "outbound_count": outbound.label("outbound_count"),
         "completed_count": completed.label("completed_count"),
         "abandoned_count": abandoned.label("abandoned_count"),
-        "abandon_rate": (abandoned * 100.0 / func.nullif(count_all, 0)).label("abandon_rate"),
+        "abandon_rate": abandon_rate_expr(ab).label("abandon_rate"),
         "transfer_count": transferred.label("transfer_count"),
         "transfer_rate": (transferred * 100.0 / func.nullif(completed, 0)).label("transfer_rate"),
         "voicemail_count": voicemail.label("voicemail_count"),
@@ -922,8 +942,8 @@ def _metric_columns(*, hours: float = 1.0) -> Dict[str, Any]:
         "answer_rate": (answered * 100.0 / func.nullif(count_all, 0)).label("answer_rate"),
         "sla_met_count": sla_met.label("sla_met_count"),
         "sla_breached_count": sla_breached.label("sla_breached_count"),
-        "service_level": (sla_met * 100.0 / func.nullif(answered, 0)).label("service_level"),
-        "sla_compliance": (sla_met * 100.0 / func.nullif(answered, 0)).label("sla_compliance"),
+        "service_level": sl_percent_expr(sl_method, sl).label("service_level"),
+        "sla_compliance": sl_percent_expr(sl_method, sl).label("sla_compliance"),
         "throughput_per_hour": (completed / hours).label("throughput_per_hour"),
         "contacts_per_hour": (completed / hours).label("contacts_per_hour"),
         "escalation_rate": (escalations * 100.0 / func.nullif(completed, 0)).label("escalation_rate"),
@@ -943,15 +963,22 @@ def _metric_columns(*, hours: float = 1.0) -> Dict[str, Any]:
         "chat_count": chat.label("chat_count"),
         "email_count": email.label("email_count"),
         "sms_count": sms.label("sms_count"),
-        "total_dials": outbound.label("total_dials"),
+        "total_dials": dials.label("total_dials"),
         "contacts_reached": outbound_answered.label("contacts_reached"),
-        "contact_rate": (outbound_answered * 100.0 / func.nullif(outbound, 0)).label("contact_rate"),
+        "contact_rate": (outbound_answered * 100.0 / func.nullif(dials, 0)).label("contact_rate"),
         "right_party_contacts": rpc.label("right_party_contacts"),
         "right_party_contact_rate": (rpc * 100.0 / func.nullif(outbound_answered, 0)).label("right_party_contact_rate"),
-        "outbound_voicemail_rate": (outbound_vm * 100.0 / func.nullif(outbound, 0)).label("outbound_voicemail_rate"),
-        "outbound_no_answer_rate": (outbound_no_answer * 100.0 / func.nullif(outbound, 0)).label("outbound_no_answer_rate"),
-        "dials_per_hour": (outbound / hours).label("dials_per_hour"),
+        "outbound_voicemail_rate": (outbound_vm * 100.0 / func.nullif(dials, 0)).label("outbound_voicemail_rate"),
+        "dials_per_hour": (dials / hours).label("dials_per_hour"),
         "avg_outbound_handle_time": func.avg(outbound_completed_handle).label("avg_outbound_handle_time"),
+        **{
+            name: outcome_counts[outcome].label(name)
+            for name, outcome in OUTCOME_COUNT_METRICS.items()
+        },
+        **{
+            name: (outcome_counts[outcome] * 100.0 / func.nullif(dials, 0)).label(name)
+            for name, outcome in OUTCOME_RATE_METRICS.items()
+        },
     }
 
 
@@ -1056,7 +1083,11 @@ async def _execute_aggregate_report(
     if not sql_metrics:
         return None
 
-    metric_cols = _metric_columns(hours=max((date_to - date_from).total_seconds() / 3600.0, 1e-9))
+    metric_cols = _metric_columns(
+        hours=max(elapsed_hours(date_from, date_to), 1e-9),
+        sl_method=await report_service_level_method(session, tenant_id, config),
+        short_abandon_default=await _tenant_short_abandon_default(session, tenant_id),
+    )
     needs_queue = _needs_queue_join(sql_metrics)
     select_cols = []
     for metric_name in sql_metrics:
@@ -1114,7 +1145,11 @@ async def _run_grouped_report(
     group_by = config.get("group_by")
     date_from, date_to = _get_date_range_from_report(report)
     bu = BUAccessService()
-    metric_cols = _metric_columns(hours=max((date_to - date_from).total_seconds() / 3600.0, 1e-9))
+    metric_cols = _metric_columns(
+        hours=max(elapsed_hours(date_from, date_to), 1e-9),
+        sl_method=await report_service_level_method(session, tenant_id, config),
+        short_abandon_default=await _tenant_short_abandon_default(session, tenant_id),
+    )
     sql_metrics = _sql_metric_names(metrics)
     needs_queue = _needs_queue_join(sql_metrics)
 
@@ -1230,6 +1265,11 @@ async def export_report(
             filename_base=report.name or "report",
             report_metrics=metrics,
             tz_name=await tenant_zone_name(session, tenant_id),
+            sl_label=(
+                SL_METHODS[await report_service_level_method(session, tenant_id, report.config or {})]["label"]
+                if set(metrics) & SL_METRIC_IDS
+                else None
+            ),
         )
     if format == "pdf":
         return _export_pdf_bytes(
@@ -1285,6 +1325,7 @@ def _export_xlsx_bytes(
     *,
     report_metrics: Optional[List[str]] = None,
     tz_name: str = "UTC",
+    sl_label: Optional[str] = None,
 ) -> Tuple[Iterable[bytes], str, Dict[str, str]]:
     from openpyxl import Workbook
 
@@ -1297,6 +1338,8 @@ def _export_xlsx_bytes(
     ws.title = "Report"
     info = wb.create_sheet("Info")
     info.append(["Times shown in", tz_name])
+    if sl_label:
+        info.append(["Service Level calculation", sl_label])
     if not rows:
         ws.append(["No data"])
     else:

@@ -42,6 +42,11 @@ function mapQueueRow(q: Record<string, unknown>): QueueLiveStatus {
     short_abandon_seconds:
       q.short_abandon_seconds != null ? Number(q.short_abandon_seconds) : undefined,
     agents_on_call: Number(q.agents_on_call ?? 0),
+    ...Object.fromEntries(
+      Object.entries(q)
+        .filter(([k, v]) => k.startsWith("sla_pct__") && v != null)
+        .map(([k, v]) => [k, Number(v)])
+    ),
   };
 }
 

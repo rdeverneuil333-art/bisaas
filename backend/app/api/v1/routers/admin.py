@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import get_current_user, require_roles
 from app.db.models import Interaction, Tenant, User as UserModel, BusinessUnit, Agent, Queue, Disposition, Connector
 from app.db.session import get_session
+from app.metrics.service_level import tenant_default_method
 from app.core.security import hash_password
 from app.services.bu_access_service import BUAccessService
 
@@ -93,14 +94,17 @@ class TenantRealtimeSettingsRequest(BaseModel):
     realtime_sla_seconds: int = Field(ge=1, le=600)
     realtime_sla_percent: float = Field(ge=1.0, le=100.0)
     short_abandon_seconds: int = Field(ge=1, le=60)
+    # Default Service Level calculation; omitted keeps the current one.
+    service_level_method: Optional[str] = Field(default=None, pattern="^(answered|offered|offered_minus_short)$")
 
 
-def _realtime_settings_from_tenant(tenant: Tenant | None) -> dict[str, int | float]:
+def _realtime_settings_from_tenant(tenant: Tenant | None) -> dict[str, int | float | str]:
     raw = (tenant.settings or {}) if tenant else {}
     return {
         "realtime_sla_seconds": int(raw.get("realtime_sla_seconds") or 20),
         "realtime_sla_percent": float(raw.get("realtime_sla_percent") or 80.0),
         "short_abandon_seconds": int(raw.get("short_abandon_seconds") or 10),
+        "service_level_method": tenant_default_method(raw),
     }
 
 
@@ -108,7 +112,7 @@ def _realtime_settings_from_tenant(tenant: Tenant | None) -> dict[str, int | flo
 async def get_tenant_realtime_settings(
     admin: UserModel = Depends(require_roles("admin")),
     session: AsyncSession = Depends(get_session),
-) -> dict[str, int | float]:
+) -> dict[str, int | float | str]:
     tenant = await session.get(Tenant, admin.tenant_id)
     return _realtime_settings_from_tenant(tenant)
 
@@ -118,7 +122,7 @@ async def update_tenant_realtime_settings(
     body: TenantRealtimeSettingsRequest,
     admin: UserModel = Depends(require_roles("admin")),
     session: AsyncSession = Depends(get_session),
-) -> dict[str, int | float]:
+) -> dict[str, int | float | str]:
     tenant = await session.get(Tenant, admin.tenant_id)
     if tenant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
@@ -127,6 +131,8 @@ async def update_tenant_realtime_settings(
     merged["realtime_sla_seconds"] = body.realtime_sla_seconds
     merged["realtime_sla_percent"] = body.realtime_sla_percent
     merged["short_abandon_seconds"] = body.short_abandon_seconds
+    if body.service_level_method:
+        merged["service_level_method"] = body.service_level_method
 
     await session.execute(
         update(Tenant).where(Tenant.tenant_id == admin.tenant_id).values(settings=merged)
@@ -141,6 +147,7 @@ async def update_tenant_realtime_settings(
         "realtime_sla_seconds": body.realtime_sla_seconds,
         "realtime_sla_percent": body.realtime_sla_percent,
         "short_abandon_seconds": body.short_abandon_seconds,
+        "service_level_method": tenant_default_method(merged),
     }
 
 

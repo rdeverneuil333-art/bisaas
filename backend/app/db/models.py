@@ -157,6 +157,9 @@ class Interaction(Base):
     is_transfer_leg: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     handed_off: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     disconnect_reason: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # Outbound only (migration 0018): answered, voicemail, no_answer, busy, invalid_number,
+    # network_failure, other or not_dialled (app/metrics/dial_outcome.py). NULL for inbound.
+    dial_outcome: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     source_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     fcr: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     repeat_contact: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)

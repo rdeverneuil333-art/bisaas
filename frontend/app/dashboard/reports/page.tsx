@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { ServiceLevelMethodSelect } from "@/components/metrics/ServiceLevelMethodSelect";
+import { isServiceLevelMethod, type ServiceLevelMethod } from "@/lib/serviceLevel";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import { Trash2, ExternalLink } from "lucide-react";
@@ -74,6 +76,8 @@ type SavedReport = {
 
 type FilterOption = { id: string; label: string };
 
+const SL_METRIC_IDS = new Set(["service_level", "sla_compliance", "sla_trend"]);
+
 function reportConfig(
   metrics: string[],
   groupBy: string,
@@ -81,7 +85,8 @@ function reportConfig(
   filters: ReportFilters,
   comparePrevious: boolean,
   trendInterval: TrendInterval,
-  displayMode: ReportDisplayMode
+  displayMode: ReportDisplayMode,
+  serviceLevelMethod: ServiceLevelMethod | null = null
 ): ReportConfig {
   const config: ReportConfig = {
     metrics,
@@ -101,6 +106,9 @@ function reportConfig(
   }
   if (trendInterval) {
     config.trend_interval = trendInterval;
+  }
+  if (serviceLevelMethod && metrics.some((m) => SL_METRIC_IDS.has(m))) {
+    config.service_level_method = serviceLevelMethod;
   }
   return config;
 }
@@ -142,6 +150,7 @@ export default function ReportsPage() {
   const [groupBy, setGroupBy] = useState("agent");
   const [reportDateRange, setReportDateRange] = useState<DateRange>(() => globalDateRange);
   const [trendInterval, setTrendInterval] = useState<TrendInterval>("hour");
+  const [slMethod, setSlMethod] = useState<ServiceLevelMethod | null>(null);
   const [reportName, setReportName] = useState("");
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [preview, setPreview] = useState<Record<string, unknown>[]>([]);
@@ -298,6 +307,7 @@ export default function ReportsPage() {
       setGroupBy(data.config?.group_by == null ? "summary" : (data.config?.group_by ?? "agent"));
       setTrendInterval(data.config?.trend_interval ?? "hour");
       setDisplayMode(data.config?.display_mode ?? "both");
+      setSlMethod(isServiceLevelMethod(data.config?.service_level_method) ? data.config.service_level_method : null);
       if (data.config?.date_range?.date_from && data.config?.date_range?.date_to) {
         setReportDateRange(
           dateRangeFromReportConfig(data.config.date_range.date_from, data.config.date_range.date_to)
@@ -324,6 +334,7 @@ export default function ReportsPage() {
         setGroupBy("agent");
         setTrendInterval("hour");
         setDisplayMode("both");
+        setSlMethod(null);
         setReportDateRange(globalDateRange);
         setReportFilters({});
         setComparePrevious(false);
@@ -354,7 +365,8 @@ export default function ReportsPage() {
         reportFilters,
         comparePrevious,
         trendInterval,
-        displayMode
+        displayMode,
+        slMethod
       ),
       schedule: {
         ...schedule,
@@ -716,6 +728,17 @@ export default function ReportsPage() {
             </label>
           )}
         </CollapsibleSection>
+
+        {metrics.some((m) => SL_METRIC_IDS.has(m)) && (
+          <CollapsibleSection
+            id="service-level-method"
+            title="Service Level calculation"
+            description="How Service Level is calculated in this report. Saved with the report."
+            defaultExpanded
+          >
+            <ServiceLevelMethodSelect id="report-sl-method" value={slMethod} onChange={setSlMethod} compact />
+          </CollapsibleSection>
+        )}
 
         {showIntervalControl && (
           <CollapsibleSection

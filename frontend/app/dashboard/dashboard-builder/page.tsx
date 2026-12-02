@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ServiceLevelMethodSelect } from "@/components/metrics/ServiceLevelMethodSelect";
+import { isServiceLevelMethod, type ServiceLevelMethod } from "@/lib/serviceLevel";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import { ExternalLink, PhoneIncoming, Radio, Trash2, User } from "lucide-react";
@@ -31,6 +33,7 @@ export default function DashboardBuilderPage() {
   const qc = useQueryClient();
 
   const [metrics, setMetrics] = useState<string[]>([]);
+  const [slMethod, setSlMethod] = useState<ServiceLevelMethod | null>(null);
   const [dashboardName, setDashboardName] = useState("");
   const [selectedDashboardId, setSelectedDashboardId] = useState<string | null>(null);
   const [preview, setPreview] = useState<DashboardRefreshResponse | null>(null);
@@ -74,6 +77,7 @@ export default function DashboardBuilderPage() {
       metrics,
       filters: filtersFromValues(),
       refresh_interval_seconds: 30,
+      ...(slMethod ? { service_level_method: slMethod } : {}),
     },
   });
 
@@ -152,7 +156,7 @@ export default function DashboardBuilderPage() {
         /* preview refresh is best-effort on slicer change */
       }
     })();
-  }, [values, selectedDashboardId, metrics.length, refreshPreview]);
+  }, [values, selectedDashboardId, metrics.length, refreshPreview, slMethod]);
 
   const loadDashboard = async (dashboard: SavedDashboard) => {
     try {
@@ -161,6 +165,7 @@ export default function DashboardBuilderPage() {
       setSelectedDashboardId(data.dashboard_id);
       setDashboardName(data.name);
       setMetrics(data.config?.metrics ?? []);
+      setSlMethod(isServiceLevelMethod(data.config?.service_level_method) ? data.config.service_level_method : null);
       const filters = data.config?.filters ?? {};
       setSlicerValue("queue_ids", filters.queue_ids ?? []);
       setSlicerValue("agent_ids", filters.agent_ids ?? []);
@@ -325,6 +330,14 @@ export default function DashboardBuilderPage() {
             onClear={clearAll}
             className="-mx-2 mt-3 rounded-lg border"
           />
+          {metrics.some((m) => m === "service_level" || m === "sla_compliance" || m === "sla_trend") ? (
+            <ServiceLevelMethodSelect
+              id="dashboard-sl-method"
+              className="mt-3 max-w-sm"
+              value={slMethod}
+              onChange={setSlMethod}
+            />
+          ) : null}
         </Card>
 
         {preview && (

@@ -94,6 +94,8 @@ class NormalisedInteraction:
     # The contact continued in another contact (NextContactId), so it ended without being abandoned.
     handed_off: Optional[bool] = None
     disconnect_reason: Optional[str] = None
+    # Outbound dial outcome (app/metrics/dial_outcome.py); None = unknown, the stored value is kept.
+    dial_outcome: Optional[str] = None
     # Source LastUpdateTimestamp: an older copy of a contact record never overwrites a newer one.
     source_updated_at: Optional[dt.datetime] = None
     # Not stored. is_final=False for progress events; ignored=True for contacts that are not
@@ -203,6 +205,7 @@ class BaseConnector(abc.ABC):
             "is_transfer_leg": interaction.is_transfer_leg,
             "handed_off": interaction.handed_off,
             "disconnect_reason": interaction.disconnect_reason,
+            "dial_outcome": interaction.dial_outcome,
             "source_updated_at": interaction.source_updated_at,
         }
 

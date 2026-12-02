@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
+import { useServiceLevelMethod } from "@/hooks/useServiceLevelMethod";
+import { ServiceLevelMethodSelect } from "@/components/metrics/ServiceLevelMethodSelect";
 import { useQuery, useQueries } from "@tanstack/react-query";
 import { ListOrdered, Plug, Radio } from "lucide-react";
 import { KPICard } from "@/components/widgets/KPICard";
@@ -65,7 +67,11 @@ export default function QueuesPage() {
     [globalFilters, slicerParams]
   );
 
-  const apiParams = useMemo(() => buildFilterParams(dateRange, effectiveFilters), [dateRange, effectiveFilters]);
+  const { method: slMethod } = useServiceLevelMethod();
+  const apiParams = useMemo(
+    () => ({ ...buildFilterParams(dateRange, effectiveFilters), service_level_method: slMethod }),
+    [dateRange, effectiveFilters, slMethod]
+  );
 
   const volumeInterval = useMemo(
     () => volumeIntervalForRange(dateRange.from, dateRange.to),
@@ -79,7 +85,7 @@ export default function QueuesPage() {
     error,
     refetch,
   } = useQuery({
-    queryKey: ["queues-metrics", dateRange, effectiveFilters],
+    queryKey: ["queues-metrics", dateRange, effectiveFilters, slMethod],
     queryFn: async () => {
       const { data } = await apiClient.get("/metrics/queues", { params: apiParams });
       if (!Array.isArray(data)) throw new Error("Invalid queues response");
@@ -105,7 +111,7 @@ export default function QueuesPage() {
 
   const slaQueries = useQueries({
     queries: sortedQueues.map((q) => ({
-      queryKey: ["queue-sla-trends", q.queue_id, dateRange, effectiveFilters],
+      queryKey: ["queue-sla-trends", q.queue_id, dateRange, effectiveFilters, slMethod],
       queryFn: async () => {
         const { data } = await apiClient.get("/metrics/trend", {
           params: {
@@ -292,6 +298,7 @@ export default function QueuesPage() {
         onClear={clearAll}
         className="-mx-5 mb-0 md:-mx-8"
       />
+      <ServiceLevelMethodSelect className="max-w-sm" />
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         {(queues ?? []).map((q: Record<string, unknown>) => (

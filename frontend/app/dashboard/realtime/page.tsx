@@ -1,9 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import { LiveOpsHeader } from "@/components/realtime/LiveOpsHeader";
+import { useServiceLevelMethod } from "@/hooks/useServiceLevelMethod";
+import { ServiceLevelMethodSelect } from "@/components/metrics/ServiceLevelMethodSelect";
+import { liveServiceLevel, rowServiceLevel } from "@/lib/serviceLevel";
 import { LiveOpsSection } from "@/components/realtime/LiveOpsSection";
 import { SlaAchievementBanner } from "@/components/realtime/SlaAchievementBanner";
 import { AgentPresenceTable } from "@/components/realtime/AgentPresenceTable";
@@ -193,7 +196,8 @@ export default function LiveOperationsPage() {
   const slaTargetPercent = metricNumber(liveMetrics.realtime_sla_percent) ?? 80;
   const slaTargetSeconds = metricNumber(liveMetrics.realtime_sla_seconds) ?? 20;
   const shortAbandonThreshold = metricNumber(liveMetrics.short_abandon_threshold) ?? 10;
-  const serviceLevel = metricNumber(liveMetrics.service_level_realtime) ?? 0;
+  const { method: slMethod, option: slOption } = useServiceLevelMethod();
+  const serviceLevel = liveServiceLevel(liveMetrics, "service_level_realtime", slMethod);
   const trueAbandonRate = metricNumber(liveMetrics.true_abandon_rate) ?? 0;
   const maxAbandonWait = liveMetrics.max_abandon_wait;
 
@@ -210,6 +214,7 @@ export default function LiveOperationsPage() {
     realtime_sla_percent: adminSlaSettings?.realtime_sla_percent ?? slaTargetPercent,
     realtime_sla_seconds: adminSlaSettings?.realtime_sla_seconds ?? slaTargetSeconds,
     short_abandon_seconds: adminSlaSettings?.short_abandon_seconds ?? shortAbandonThreshold,
+    service_level_method: adminSlaSettings?.service_level_method,
   };
 
   useEffect(() => setPageTitle("Live Operations"), [setPageTitle]);
@@ -258,6 +263,7 @@ export default function LiveOperationsPage() {
     });
   };
 
+  const queryClient = useQueryClient();
   const saveSlaSettings = useCallback(
     async (values: RealtimeSlaSettings) => {
       setSavingSla(true);
@@ -267,6 +273,7 @@ export default function LiveOperationsPage() {
         if (data.kpis) {
           setLiveMetrics(mapKpisToLiveMetrics(data.kpis));
         }
+        await queryClient.invalidateQueries({ queryKey: ["service-level-methods"] });
         toast.success("Real-time SLA settings updated.");
         setSlaModalOpen(false);
       } catch (e) {
@@ -275,7 +282,7 @@ export default function LiveOperationsPage() {
         setSavingSla(false);
       }
     },
-    [setLiveMetrics]
+    [setLiveMetrics, queryClient]
   );
 
   const tileTierProps = (key: string) => ({
@@ -337,7 +344,7 @@ export default function LiveOperationsPage() {
           "Abandon Rate (Historical)",
           metricNumber(liveMetrics.abandon_rate_today),
           "percent",
-          { subtitle: "All abandons / total interactions (engine)" }
+          { subtitle: "Inbound abandons over threshold / (offered - short abandons)" }
         );
       case "max_abandon_wait":
         return tile(
@@ -363,7 +370,7 @@ export default function LiveOperationsPage() {
         );
       case "service_level_realtime":
         return tile(key, "Service Level (Live)", serviceLevel, "percent", {
-          subtitle: `Tenant target: ${slaTargetPercent}% in ${slaTargetSeconds}s · excludes short abandons`,
+          subtitle: `Target: ${slaTargetPercent}% in ${slaTargetSeconds}s · ${slOption.label}`,
         });
       case "answered_within_service_level":
         return tile(
@@ -374,8 +381,8 @@ export default function LiveOperationsPage() {
           { subtitle: `Inbound answered within ${slaTargetSeconds}s` }
         );
       case "sla_today":
-        return tile(key, "SLA Today (Historical)", metricNumber(liveMetrics.sla_today), "percent", {
-          subtitle: "Per-queue targets · answered calls only",
+        return tile(key, "SLA Today (Historical)", liveServiceLevel(liveMetrics, "sla_today", slMethod), "percent", {
+          subtitle: `Per-queue targets · ${slOption.label}`,
         });
       case "agents_enabled":
         return tile(key, "Enabled", metricNumber(liveMetrics.agents_enabled));
@@ -468,6 +475,7 @@ export default function LiveOperationsPage() {
                   ) : (
                     <ul className="mt-3 max-h-56 space-y-2 overflow-y-auto text-sm">
                       {queueStatuses.map((q) => {
+                        const qSla = rowServiceLevel(q, "sla_pct", slMethod);
                         const queueTargetPercent =
                           q.sla_target_percent ?? slaTargetPercent;
                         return (
@@ -480,14 +488,14 @@ export default function LiveOperationsPage() {
                             <span
                               className={cn(
                                 "text-xs font-semibold",
-                                q.sla_pct >= queueTargetPercent
+                                qSla >= queueTargetPercent
                                   ? "text-good"
-                                  : q.sla_pct >= queueTargetPercent - 10
+                                  : qSla >= queueTargetPercent - 10
                                     ? "text-warn"
                                     : "text-critical"
                               )}
                             >
-                              {q.sla_pct}% SLA
+                              {qSla}% SLA
                             </span>
                           </div>
                           <dl className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs text-slate-500">
@@ -575,6 +583,7 @@ export default function LiveOperationsPage() {
       queueStatuses,
       teamQueueBreakdown,
       renderMetric,
+      slMethod,
     ]
   );
 
@@ -586,6 +595,7 @@ export default function LiveOperationsPage() {
         onConfigureVisibility={() => setConfigPanel("visibility")}
         onConfigureThresholds={() => setConfigPanel("thresholds")}
       />
+      <ServiceLevelMethodSelect className="max-w-sm" />
 
       <SlaAchievementBanner
         bands={slaBandsDisplay}

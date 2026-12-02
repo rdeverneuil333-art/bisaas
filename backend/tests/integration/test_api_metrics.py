@@ -30,7 +30,8 @@ async def test_metrics_summary_exact_values(client, seeded_tenant):
     kpis = data["kpis"]
 
     assert float(kpis["total_interactions"]) == 5.0
-    assert float(kpis["abandon_rate"]) == 20.0
+    # The only abandon waited 5 s, within the 10 s short-abandon threshold: excluded (Rob, 2026-12-02).
+    assert float(kpis["abandon_rate"]) == 0.0
     assert float(kpis["avg_handle_time"]) == 225.0
     assert float(kpis["service_level"]) == 75.0
     assert float(kpis["csat_avg"]) == 4.5

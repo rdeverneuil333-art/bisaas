@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useServiceLevelMethod } from "@/hooks/useServiceLevelMethod";
+import { ServiceLevelMethodSelect } from "@/components/metrics/ServiceLevelMethodSelect";
+import { liveServiceLevel, rowServiceLevel } from "@/lib/serviceLevel";
 import { useRouter } from "next/navigation";
 import { Activity, Radio, Users } from "lucide-react";
 import { useRealtimeDashboard } from "@/hooks/useRealtimeDashboard";
@@ -54,6 +57,7 @@ function WallboardContent() {
   const liveMetrics = useRealtimeStore((s) => s.liveMetrics);
   const connectionStatus = useRealtimeStore((s) => s.connectionStatus);
   const queueStatuses = useRealtimeStore((s) => s.queueStatuses);
+  const { method: slMethod } = useServiceLevelMethod();
   const liveFeed = useRealtimeStore((s) => s.liveFeed);
   const tenant = useTenantStore((s) => s.tenant);
   const thresholdControls = useRealtimeThresholds();
@@ -100,6 +104,7 @@ function WallboardContent() {
           </div>
         </div>
         <div className="flex items-center gap-5">
+          <ServiceLevelMethodSelect compact className="w-72 text-slate-900" />
           {thresholdControls ? (
             <ConfigureThresholdsButton onClick={thresholdControls.openThresholdConfig} />
           ) : null}
@@ -114,7 +119,10 @@ function WallboardContent() {
       <section className="relative z-10 mx-8 shrink-0 rounded-2xl border border-white/10 bg-white/5 px-6 py-6 backdrop-blur-md" aria-label="Live KPI ticker">
         <div className="grid grid-cols-2 gap-6 md:grid-cols-3 xl:grid-cols-6">
           {KPI_ITEMS.map(({ metricKey, label, format, fallbackClass }) => {
-            const value = Number(liveMetrics[metricKey] ?? 0);
+            const value =
+              metricKey === "sla_today"
+                ? liveServiceLevel(liveMetrics, "sla_today", slMethod)
+                : Number(liveMetrics[metricKey] ?? 0);
             const tierColor = thresholdControls
               ? resolveMetricTierColor(thresholdControls.tierColors, metricKey)
               : null;
@@ -144,10 +152,11 @@ function WallboardContent() {
         ) : (
           <div className={cn("grid gap-4", queueGridClass)}>
             {queueStatuses.map((q) => {
+              const qSla = rowServiceLevel(q, "sla_pct", slMethod);
               const slaTone =
-                q.sla_pct >= 80 ? "border-good/40" : q.sla_pct >= 70 ? "border-warn/40" : "border-critical/40";
+                qSla >= 80 ? "border-good/40" : qSla >= 70 ? "border-warn/40" : "border-critical/40";
               const slaText =
-                q.sla_pct >= 80 ? "text-good" : q.sla_pct >= 70 ? "text-warn" : "text-critical";
+                qSla >= 80 ? "text-good" : qSla >= 70 ? "text-warn" : "text-critical";
               return (
                 <div
                   key={q.queue_id}
@@ -176,7 +185,7 @@ function WallboardContent() {
                     <div>
                       <dt className="text-slate-500">SLA</dt>
                       <dd className={cn("font-display text-xl font-semibold", slaText)}>
-                        {formatPercent(q.sla_pct, 0)}
+                        {formatPercent(qSla, 0)}
                       </dd>
                     </div>
                     <div>

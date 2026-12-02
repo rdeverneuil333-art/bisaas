@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import { useTenantStore } from "@/stores/tenantStore";
 import { apiClient } from "@/services/apiClient";
@@ -40,6 +40,7 @@ export default function AdminSettingsPage() {
   const [savingMfa, setSavingMfa] = useState(false);
   const [savingSla, setSavingSla] = useState(false);
 
+  const queryClient = useQueryClient();
   const { data: realtimeSla } = useQuery({
     queryKey: ["admin-realtime-sla-settings"],
     queryFn: async () => {
@@ -99,6 +100,7 @@ export default function AdminSettingsPage() {
     try {
       await apiClient.put("/admin/tenant/realtime-settings", values);
       await apiClient.get("/metrics/realtime?rebuild=true");
+      await queryClient.invalidateQueries({ queryKey: ["service-level-methods"] });
       toast.success("Real-time service level settings saved.");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not save real-time SLA settings.");
@@ -111,6 +113,7 @@ export default function AdminSettingsPage() {
     realtime_sla_percent: realtimeSla?.realtime_sla_percent ?? 80,
     realtime_sla_seconds: realtimeSla?.realtime_sla_seconds ?? 20,
     short_abandon_seconds: realtimeSla?.short_abandon_seconds ?? 10,
+    service_level_method: realtimeSla?.service_level_method,
   };
 
   return (

@@ -1,11 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {
+  DEFAULT_SERVICE_LEVEL_METHOD,
+  SERVICE_LEVEL_METHODS,
+  isServiceLevelMethod,
+  serviceLevelOption,
+  type ServiceLevelMethod,
+} from "@/lib/serviceLevel";
 
 export type RealtimeSlaSettings = {
   realtime_sla_seconds: number;
   realtime_sla_percent: number;
   short_abandon_seconds: number;
+  /** Tenant default Service Level calculation. */
+  service_level_method?: ServiceLevelMethod;
 };
 
 type Props = {
@@ -26,11 +35,15 @@ export function RealtimeSlaSettingsForm({
   const [slaPercent, setSlaPercent] = useState(initial.realtime_sla_percent);
   const [slaSeconds, setSlaSeconds] = useState(initial.realtime_sla_seconds);
   const [shortAbandon, setShortAbandon] = useState(initial.short_abandon_seconds);
+  const [slMethod, setSlMethod] = useState<ServiceLevelMethod>(
+    initial.service_level_method ?? DEFAULT_SERVICE_LEVEL_METHOD
+  );
 
   useEffect(() => {
     setSlaPercent(initial.realtime_sla_percent);
     setSlaSeconds(initial.realtime_sla_seconds);
     setShortAbandon(initial.short_abandon_seconds);
+    setSlMethod(initial.service_level_method ?? DEFAULT_SERVICE_LEVEL_METHOD);
   }, [initial]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -39,6 +52,7 @@ export function RealtimeSlaSettingsForm({
       realtime_sla_percent: slaPercent,
       realtime_sla_seconds: slaSeconds,
       short_abandon_seconds: shortAbandon,
+      service_level_method: slMethod,
     });
   };
 
@@ -99,10 +113,33 @@ export function RealtimeSlaSettingsForm({
         />
       </div>
 
+      <div>
+        <label htmlFor="sl-method" className="text-sm font-medium">
+          Default Service Level calculation
+        </label>
+        <p className="text-xs text-slate-500">
+          Used wherever a dashboard, report or viewer has not picked another calculation
+        </p>
+        <select
+          id="sl-method"
+          value={slMethod}
+          onChange={(e) => {
+            if (isServiceLevelMethod(e.target.value)) setSlMethod(e.target.value);
+          }}
+          className="mt-1 w-full rounded border px-3 py-2 text-sm dark:bg-slate-800"
+        >
+          {SERVICE_LEVEL_METHODS.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {showInfoBox ? (
         <div className="rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900 dark:bg-blue-900/30 dark:text-blue-100">
-          <p>Service level = calls answered within target / (calls offered - short abandons) × 100</p>
-          <p className="mt-1">This is the standard ICMI inbound service level formula.</p>
+          <p>Service level = {serviceLevelOption(slMethod).formula}</p>
+          <p className="mt-1">{serviceLevelOption(slMethod).note}</p>
         </div>
       ) : null}
 

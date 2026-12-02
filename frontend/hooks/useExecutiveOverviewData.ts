@@ -6,6 +6,7 @@ import { apiClient } from "@/services/apiClient";
 import { buildFilterParams } from "@/hooks/useMetrics";
 import { useUiStore, type GlobalFilters } from "@/stores/uiStore";
 import { percentChange, previousPeriodRange } from "@/lib/periodCompare";
+import { useServiceLevelMethod } from "@/hooks/useServiceLevelMethod";
 
 function sparklineRange(): { from: string; to: string } {
   const to = new Date();
@@ -18,12 +19,13 @@ export function useExecutiveOverviewData(effectiveFilters: GlobalFilters) {
   const dateRange = useUiStore((s) => s.dateRange);
   const prev = useMemo(() => previousPeriodRange(dateRange.from, dateRange.to), [dateRange]);
   const sparkRange = useMemo(() => sparklineRange(), []);
+  const { method: slMethod } = useServiceLevelMethod();
 
   const current = useQuery({
-    queryKey: ["metrics-summary", dateRange, effectiveFilters],
+    queryKey: ["metrics-summary", dateRange, effectiveFilters, slMethod],
     queryFn: async () => {
       const { data } = await apiClient.get("/metrics/summary", {
-        params: buildFilterParams(dateRange, effectiveFilters),
+        params: { ...buildFilterParams(dateRange, effectiveFilters), service_level_method: slMethod },
       });
       return data.kpis as Record<string, number | { value?: number }>;
     },
@@ -31,10 +33,10 @@ export function useExecutiveOverviewData(effectiveFilters: GlobalFilters) {
   });
 
   const previous = useQuery({
-    queryKey: ["metrics-summary-previous", prev, effectiveFilters],
+    queryKey: ["metrics-summary-previous", prev, effectiveFilters, slMethod],
     queryFn: async () => {
       const { data } = await apiClient.get("/metrics/summary", {
-        params: buildFilterParams(prev, effectiveFilters),
+        params: { ...buildFilterParams(prev, effectiveFilters), service_level_method: slMethod },
       });
       return data.kpis as Record<string, number | { value?: number }>;
     },
@@ -80,13 +82,14 @@ export function useExecutiveOverviewData(effectiveFilters: GlobalFilters) {
   const metrics = ["volume", "abandon_rate", "aht", "sla", "csat", "fcr"] as const;
   const sparkQueries = useQueries({
     queries: metrics.map((metric) => ({
-      queryKey: ["kpi-sparklines", metric, sparkRange, effectiveFilters],
+      queryKey: ["kpi-sparklines", metric, sparkRange, effectiveFilters, metric === "sla" ? slMethod : null],
       queryFn: async () => {
         const { data } = await apiClient.get("/metrics/trend", {
           params: {
             ...buildFilterParams(sparkRange, effectiveFilters),
             metric,
             interval: "day",
+            ...(metric === "sla" ? { service_level_method: slMethod } : {}),
           },
         });
         return Array.isArray(data)

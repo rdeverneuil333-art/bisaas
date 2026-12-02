@@ -29,8 +29,8 @@ PREDICATES = {
     "handle": "talk_time_seconds + hold_time_seconds + wrap_time_seconds",
     "answered": "answered_at IS NOT NULL",
     "inbound": "direction = inbound",
-    "short_abandon": "abandoned AND queue_time_seconds ≤ tenant short-abandon threshold",
-    "true_abandon": "abandoned AND queue_time_seconds > tenant short-abandon threshold",
+    "short_abandon": "inbound AND abandoned AND queue_time_seconds ≤ short-abandon threshold (queue's, else tenant's)",
+    "true_abandon": "inbound AND abandoned AND queue_time_seconds > short-abandon threshold (queue's, else tenant's)",
 }
 
 INTRO_SECTIONS = [
@@ -51,7 +51,8 @@ INTRO_SECTIONS = [
         "paragraphs": [
             "Historical (MetricsEngine): user-selected date range. Used by Report Builder, Overview, Dashboard Builder refresh, and most analytics pages. Respects BU / slicer filters when user-scoped.",
             "Live snapshot (today in the tenant time zone → now): recomputed on webhooks/simulation. Powers Live Operations, wallboard, and dashboard live overlays via REALTIME_METRIC_MAP.",
-            "Three SLA definitions on live UI: (1) service_level_realtime — tenant target seconds, inbound, excludes short abandons; (2) sla_today — per-queue targets, answered denominator; (3) sla_bands — met/borderline/missed counts for achievement banner.",
+            "Service Level has three selectable calculations, all over inbound contacts queued on a queue and answered within target: answered within target / answered; answered within target / offered; answered within target / (offered - short abandons). The tenant sets a default (Admin, real-time settings); dashboards, reports, the wallboard and live pages can each select another.",
+            "Live SLA figures: service_level_realtime uses each queue's target, else the tenant live target; sla_today uses per-queue targets only (as reports do). The snapshot carries every calculation (service_level_realtime__<method>, sla_today__<method>). sla_bands are met/borderline/missed counts for the achievement banner.",
         ],
     },
 ]
@@ -121,13 +122,13 @@ FORMULA_OVERRIDES: Dict[str, Dict[str, str]] = {
     },
     "abandoned_count": {
         "surfaces": "Reports, Dashboards",
-        "formula": "COUNT(*) where abandoned = true",
-        "scope": "All abandons",
+        "formula": "COUNT inbound where abandoned = true (short abandons included)",
+        "scope": "Inbound. Outbound unanswered calls are No Answer, not abandons",
     },
     "abandon_rate": {
         "surfaces": "Reports, Dashboards, Live tile",
-        "formula": "abandoned_count / total_interactions × 100",
-        "scope": "All interactions in range",
+        "formula": "inbound abandons longer than the short-abandon threshold / (inbound offered − short abandons) × 100",
+        "scope": "Inbound. The same figure as True Abandon Rate",
     },
     "transfer_count": {"surfaces": "Reports", "formula": "COUNT(*) where transferred = true", "scope": "All interactions"},
     "transfer_rate": {
@@ -158,18 +159,18 @@ FORMULA_OVERRIDES: Dict[str, Dict[str, str]] = {
     },
     "sla_met_count": {
         "surfaces": "Reports",
-        "formula": "COUNT answered where queue_time_seconds ≤ Queue.sla_target_seconds",
+        "formula": "COUNT inbound answered where queue_time_seconds ≤ Queue.sla_target_seconds",
         "scope": "Per-queue SLA target; requires queue join",
     },
     "sla_breached_count": {
         "surfaces": "Reports",
-        "formula": "COUNT answered where queue_time_seconds > Queue.sla_target_seconds",
+        "formula": "COUNT inbound answered where queue_time_seconds > Queue.sla_target_seconds",
         "scope": "Per-queue SLA target",
     },
     "service_level": {
         "surfaces": "Reports, Dashboards, Live (sla_today)",
-        "formula": "sla_met_count / calls_answered × 100",
-        "scope": "Historical: per-queue targets, answered only",
+        "formula": "sla_met_count / denominator × 100. Denominator by selected calculation: answered; offered; or offered - short abandons",
+        "scope": "Inbound contacts queued on a synced queue; per-queue targets",
     },
     "sla_compliance": {
         "surfaces": "Reports",
@@ -178,7 +179,7 @@ FORMULA_OVERRIDES: Dict[str, Dict[str, str]] = {
     },
     "throughput_per_hour": {
         "surfaces": "Reports, Dashboards",
-        "formula": "completed_count / hours in date range",
+        "formula": "completed_count / elapsed hours (range start to the earlier of range end and now)",
         "scope": "Completed interactions only",
     },
     "avg_handle_time": {
@@ -238,8 +239,8 @@ FORMULA_OVERRIDES: Dict[str, Dict[str, str]] = {
     },
     "true_abandon_rate": {
         "surfaces": "Reports, Live",
-        "formula": "true_abandoned / (total_interactions − short_abandoned) × 100",
-        "scope": "Engine historical uses all interactions",
+        "formula": "true_abandoned / (inbound offered − short_abandoned) × 100",
+        "scope": "Inbound. The same figure as Abandon Rate",
     },
     "max_abandon_wait": {
         "surfaces": "Live",
@@ -253,7 +254,7 @@ FORMULA_OVERRIDES: Dict[str, Dict[str, str]] = {
     },
     "contacts_per_hour": {
         "surfaces": "Reports, Dashboards",
-        "formula": "total_interactions / hours (agent-scoped in API)",
+        "formula": "total_interactions / elapsed hours (agent-scoped in API)",
         "scope": "Per agent in /metrics/agents",
     },
     "unique_agent_count": {
@@ -268,7 +269,7 @@ FORMULA_OVERRIDES: Dict[str, Dict[str, str]] = {
     },
     "escalation_rate": {
         "surfaces": "Reports",
-        "formula": "COUNT(transfer_count > 1) / completed × 100",
+        "formula": "COUNT(transfer_count ≥ 1) / completed × 100",
         "scope": "Completed interactions",
     },
     "fcr_rate": {
@@ -367,7 +368,7 @@ FORMULA_OVERRIDES: Dict[str, Dict[str, str]] = {
     },
     "abandon_rate_trend": {
         "surfaces": "Reports",
-        "formula": "Abandon rate per time bucket",
+        "formula": "Abandon Rate (inbound, short abandons excluded) per time bucket",
         "scope": "Percent per bucket",
     },
     "sla_trend": {
@@ -394,14 +395,18 @@ FORMULA_OVERRIDES: Dict[str, Dict[str, str]] = {
     },
     "abandon_heatmap": {
         "surfaces": "Metrics API",
-        "formula": "Abandon rate by DOW × hour",
+        "formula": "Abandon Rate (inbound, short abandons excluded) by DOW × hour",
         "scope": "Percent matrix",
     },
-    "total_dials": {"surfaces": "Reports, Outbound", "formula": "COUNT outbound interactions", "scope": "Outbound only"},
+    "total_dials": {
+        "surfaces": "Reports, Outbound",
+        "formula": "COUNT outbound calls that were placed (dial outcome not 'not dialled')",
+        "scope": "Outbound only. EXPIRED, OUTBOUND_* errors and discarded previews are not dials",
+    },
     "contacts_reached": {
         "surfaces": "Reports",
-        "formula": "COUNT outbound where answered",
-        "scope": "Outbound answered",
+        "formula": "COUNT outbound dials answered by a live person (voicemail excluded)",
+        "scope": "Outbound dials",
     },
     "contact_rate": {
         "surfaces": "Reports",
@@ -415,7 +420,7 @@ FORMULA_OVERRIDES: Dict[str, Dict[str, str]] = {
     },
     "right_party_contact_rate": {
         "surfaces": "Reports",
-        "formula": "RPC / outbound answered × 100",
+        "formula": "RPC / contacts reached (live answers, voicemail excluded) × 100",
         "scope": "Outbound",
     },
     "outbound_voicemail_rate": {
@@ -425,8 +430,48 @@ FORMULA_OVERRIDES: Dict[str, Dict[str, str]] = {
     },
     "outbound_no_answer_rate": {
         "surfaces": "Reports",
-        "formula": "Outbound abandoned / outbound × 100",
-        "scope": "Outbound",
+        "formula": "Rang out (TELECOM_UNANSWERED, TELECOM_TIMEOUT, TELECOM_ORIGINATOR_CANCEL, AMD_UNANSWERED, or no reason) / dials × 100",
+        "scope": "Outbound dials",
+    },
+    "outbound_busy_rate": {
+        "surfaces": "Reports",
+        "formula": "Busy (TELECOM_BUSY, SIT_TONE_BUSY) / dials × 100",
+        "scope": "Outbound dials",
+    },
+    "outbound_invalid_number_rate": {
+        "surfaces": "Reports",
+        "formula": "Invalid number (TELECOM_NUMBER_INVALID, SIT_TONE_INVALID_NUMBER) / dials × 100",
+        "scope": "Outbound dials",
+    },
+    "outbound_network_failure_rate": {
+        "surfaces": "Reports",
+        "formula": "Network failure (TELECOM_PROBLEM, TELECOM_POTENTIAL_BLOCKING, SIT_TONE_DETECTED) / dials × 100",
+        "scope": "Outbound dials",
+    },
+    "outbound_no_answer_count": {
+        "surfaces": "Reports",
+        "formula": "COUNT dials that rang out",
+        "scope": "Outbound dials",
+    },
+    "outbound_busy_count": {
+        "surfaces": "Reports",
+        "formula": "COUNT dials that were busy",
+        "scope": "Outbound dials",
+    },
+    "outbound_invalid_number_count": {
+        "surfaces": "Reports",
+        "formula": "COUNT dials to an invalid number",
+        "scope": "Outbound dials",
+    },
+    "outbound_network_failure_count": {
+        "surfaces": "Reports",
+        "formula": "COUNT dials that failed in the network",
+        "scope": "Outbound dials",
+    },
+    "outbound_not_dialled_count": {
+        "surfaces": "Reports",
+        "formula": "COUNT outbound calls never placed (EXPIRED, OUTBOUND_DESTINATION_ENDPOINT_ERROR, OUTBOUND_RESOURCE_ERROR, OUTBOUND_ATTEMPT_FAILED, OUTBOUND_PREVIEW_DISCARDED, DISCARDED)",
+        "scope": "Outbound; not dials, so outside every dial-based rate",
     },
     "list_penetration": {
         "surfaces": "Reports",
@@ -439,7 +484,7 @@ FORMULA_OVERRIDES: Dict[str, Dict[str, str]] = {
         "scope": "Campaign disposition driven",
     },
     "callbacks_set": {"surfaces": "Reports", "formula": "COUNT callback disposition", "scope": "Outbound/campaign"},
-    "dials_per_hour": {"surfaces": "Reports", "formula": "total_dials / hours", "scope": "Outbound"},
+    "dials_per_hour": {"surfaces": "Reports", "formula": "total_dials / elapsed hours (range start to the earlier of range end and now)", "scope": "Outbound"},
     "avg_outbound_handle_time": {
         "surfaces": "Reports",
         "formula": f"AVG({_HANDLE}) on completed outbound",
@@ -536,8 +581,8 @@ REALTIME_METRICS: List[Dict[str, str]] = [
         "category": "Live — Abandonment",
         "unit": "percent",
         "surfaces": "Live Ops",
-        "formula": "Engine abandon_rate for today (all abandons / all interactions)",
-        "scope": "Differs from true_abandon_rate",
+        "formula": "Engine abandon_rate for today (inbound abandons longer than the threshold / (offered − short abandons))",
+        "scope": "Same definition as true_abandon_rate",
     },
     {
         "id": "max_abandon_wait",
@@ -572,8 +617,8 @@ REALTIME_METRICS: List[Dict[str, str]] = [
         "category": "Live — SLA",
         "unit": "percent",
         "surfaces": "Live Ops, SLA banner",
-        "formula": "sla_calls_answered / (calls_offered − short_abandoned) × 100, capped at 100",
-        "scope": "Tenant realtime SLA seconds target; inbound only",
+        "formula": "Answered within target / denominator of the selected calculation × 100, capped at 100",
+        "scope": "Per-queue target, else tenant realtime SLA seconds; inbound queued contacts",
     },
     {
         "id": "answered_within_service_level",
@@ -590,8 +635,8 @@ REALTIME_METRICS: List[Dict[str, str]] = [
         "category": "Live — SLA",
         "unit": "percent",
         "surfaces": "Live Ops",
-        "formula": "Engine service_level for today",
-        "scope": "Per-queue sla_target_seconds; answered denominator",
+        "formula": "service_level for today with the selected calculation",
+        "scope": "Per-queue sla_target_seconds; contacts on a synced queue",
     },
     {
         "id": "sla_bands.met",

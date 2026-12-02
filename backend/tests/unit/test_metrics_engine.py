@@ -228,7 +228,8 @@ async def test_metrics_engine_key_metrics(session):
 
     assert await engine.compute("total_interactions", tenant_id, filters) == 5.0
     assert await engine.compute("calls_offered", tenant_id, filters) == 5.0
-    assert await engine.compute("abandon_rate", tenant_id, filters) == 20.0
+    # The only abandon waited 5 s, within the 10 s short-abandon threshold: excluded (Rob, 2026-12-02).
+    assert await engine.compute("abandon_rate", tenant_id, filters) == 0.0
     assert await engine.compute("avg_handle_time", tenant_id, filters) == 225.0
     assert await engine.compute("service_level", tenant_id, filters) == 75.0
     assert await engine.compute("fcr_rate", tenant_id, filters) == 50.0

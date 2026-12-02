@@ -12,6 +12,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Campaign, Disposition, Interaction, MetricsCache, Queue, Tenant, User as UserModel
 from app.services.tenant_time import LocalTime, tenant_zone_name
+from app.metrics.definitions import (
+    OUTCOME_COUNT_METRICS,
+    OUTCOME_RATE_METRICS,
+    abandon_rate as abandon_rate_value,
+    abandon_rate_expr,
+    abandon_sums,
+    short_abandon_threshold,
+    counted_abandon_condition,
+    dial_condition,
+    dial_outcome_condition,
+    escalated_condition,
+    inbound_offered_condition,
+    live_contact_condition,
+    per_hour,
+    short_abandon_condition,
+)
+from app.metrics.service_level import resolve_method, sl_conditions, sl_percent, sl_percent_expr, sl_sums
 from app.services.bu_access_service import BUAccessService
 
 
@@ -28,6 +45,8 @@ class MetricFilters:
     direction: str | None = None
     group_by: str | None = None  # agent|queue|channel|team (series) or hour|day|week (legacy interval)
     trend_interval: str | None = None  # hour|day|week|30min time bucket for trend metrics
+    # Service Level calculation (app.metrics.service_level). None = tenant default.
+    service_level_method: str | None = None
 
 
 JsonDict = Dict[str, Any]
@@ -61,6 +80,8 @@ _OUTBOUND_METRICS = frozenset(
         "callbacks_set",
         "dials_per_hour",
         "avg_outbound_handle_time",
+        *OUTCOME_COUNT_METRICS,
+        *OUTCOME_RATE_METRICS,
     }
 )
 
@@ -97,6 +118,7 @@ class MetricsEngine:
             "direction": filters.direction,
             "group_by": filters.group_by,
             "trend_interval": filters.trend_interval,
+            "service_level_method": filters.service_level_method,
         }
 
     def _bu_scope_for_cache(self, user: UserModel | None) -> JsonDict:
@@ -107,6 +129,11 @@ class MetricsEngine:
         ids = [str(x) for x in self._bu.get_user_bu_ids(user)]
         ids.sort()
         return {"bu_mode": "restricted", "bu_ids": ids}
+
+    async def _service_level_method(self, tenant_id: uuid.UUID, filters: MetricFilters) -> str:
+        row = await self.session.execute(select(Tenant.settings).where(Tenant.tenant_id == tenant_id))
+        settings = row.scalar_one_or_none() or {}
+        return resolve_method(filters.service_level_method, settings if isinstance(settings, dict) else {})
 
     async def _tenant_short_abandon_seconds(self, tenant_id: uuid.UUID) -> int:
         row = await self.session.execute(select(Tenant.settings).where(Tenant.tenant_id == tenant_id))
@@ -235,7 +262,8 @@ class MetricsEngine:
         return preds
 
     def _outbound_predicates(self, tenant_id: uuid.UUID, filters: MetricFilters) -> List[Any]:
-        return [*self._interaction_predicates(tenant_id, filters), Interaction.direction == "outbound"]
+        # Dials: outbound calls that were placed (never-dialled calls are not dials or attempts).
+        return [*self._interaction_predicates(tenant_id, filters), dial_condition()]
 
     async def _outbound_count(
         self, preds: List[Any], user: UserModel | None, *extra: Any
@@ -335,6 +363,9 @@ class MetricsEngine:
         user: UserModel | None = None,
     ) -> float | dict:
         dimensions = {**self._dimensions_for_cache(metric_name, filters), **self._bu_scope_for_cache(user)}
+        if metric_name in ("service_level", "sla_compliance", "sla_trend"):
+            # Key on the resolved calculation, so a change of tenant default is not served stale.
+            dimensions["service_level_method"] = await self._service_level_method(tenant_id, filters)
         if metric_name in _LIST_PAYLOAD_METRICS:
             cached_payload = await self._get_cached_payload(metric_name, tenant_id, dimensions)
             if cached_payload is not None:
@@ -381,11 +412,6 @@ class MetricsEngine:
             base_stmt = await self._bu.apply_bu_filter(base_stmt, user, Interaction, self.session)
         total_interactions = await self._scalar(base_stmt)
 
-        abandoned_stmt = select(func.count(literal(1))).select_from(Interaction).where(*preds, Interaction.abandoned.is_(True))
-        if user is not None:
-            abandoned_stmt = await self._bu.apply_bu_filter(abandoned_stmt, user, Interaction, self.session)
-        abandoned_count = await self._scalar(abandoned_stmt)
-
         completed_preds = self._completed_predicates(preds)
         completed_stmt = select(func.count(literal(1))).select_from(Interaction).where(*completed_preds)
         if user is not None:
@@ -431,14 +457,14 @@ class MetricsEngine:
 
             if metric_name == "contacts_reached":
                 return float(
-                    await self._outbound_count(outbound_preds, user, Interaction.answered_at.is_not(None))
+                    await self._outbound_count(outbound_preds, user, live_contact_condition())
                 )
 
             if metric_name == "contact_rate":
                 total_dials = await self._outbound_count(outbound_preds, user)
                 if total_dials == 0:
                     return 0.0
-                contacts = await self._outbound_count(outbound_preds, user, Interaction.answered_at.is_not(None))
+                contacts = await self._outbound_count(outbound_preds, user, live_contact_condition())
                 return self._round_rate(float(contacts) / float(total_dials) * 100.0)
 
             if metric_name == "right_party_contacts":
@@ -447,7 +473,7 @@ class MetricsEngine:
                 )
 
             if metric_name == "right_party_contact_rate":
-                contacts = await self._outbound_count(outbound_preds, user, Interaction.answered_at.is_not(None))
+                contacts = await self._outbound_count(outbound_preds, user, live_contact_condition())
                 if contacts == 0:
                     return 0.0
                 rpc = await self._outbound_count(outbound_preds, user, Interaction.right_party_contact.is_(True))
@@ -460,12 +486,22 @@ class MetricsEngine:
                 vm = await self._outbound_count(outbound_preds, user, Interaction.voicemail.is_(True))
                 return self._round_rate(float(vm) / float(total_dials) * 100.0)
 
-            if metric_name == "outbound_no_answer_rate":
+            if metric_name in OUTCOME_RATE_METRICS:
                 total_dials = await self._outbound_count(outbound_preds, user)
                 if total_dials == 0:
                     return 0.0
-                no_answer = await self._outbound_count(outbound_preds, user, Interaction.abandoned.is_(True))
-                return self._round_rate(float(no_answer) / float(total_dials) * 100.0)
+                n = await self._outbound_count(
+                    outbound_preds, user, dial_outcome_condition(OUTCOME_RATE_METRICS[metric_name])
+                )
+                return self._round_rate(float(n) / float(total_dials) * 100.0)
+
+            if metric_name in OUTCOME_COUNT_METRICS:
+                outcome = OUTCOME_COUNT_METRICS[metric_name]
+                preds_ = outbound_preds
+                if outcome == "not_dialled":
+                    # Not dials, so counted outside the dial population.
+                    preds_ = [*self._interaction_predicates(tenant_id, filters), Interaction.direction == "outbound"]
+                return float(await self._outbound_count(preds_, user, dial_outcome_condition(outcome)))
 
             if metric_name == "list_penetration":
                 if not filters.campaign_ids or len(filters.campaign_ids) != 1:
@@ -509,10 +545,7 @@ class MetricsEngine:
 
             if metric_name == "dials_per_hour":
                 total_dials = await self._outbound_count(outbound_preds, user)
-                hours = (filters.date_to - filters.date_from).total_seconds() / 3600.0
-                if hours <= 0:
-                    return 0.0
-                return self._round_rate(float(total_dials) / hours)
+                return self._round_rate(per_hour(total_dials, filters.date_from, filters.date_to))
 
             if metric_name == "avg_outbound_handle_time":
                 handle_seconds = (
@@ -537,12 +570,12 @@ class MetricsEngine:
             return float(completed_count)
 
         if metric_name == "abandoned_count":
-            return float(abandoned_count)
-
-        if metric_name == "abandon_rate":
-            if total_interactions == 0:
-                return 0.0
-            return self._round_rate(float(abandoned_count) / float(total_interactions) * 100.0)
+            # Inbound abandons (short ones included). Outbound unanswered calls are No Answer, not abandons.
+            stmt = select(func.count(literal(1))).select_from(Interaction).where(
+                *preds, Interaction.direction == "inbound", Interaction.abandoned.is_(True)
+            )
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            return float(await self._scalar(stmt))
 
         if metric_name == "transfer_count":
             return float(transferred_count)
@@ -578,45 +611,30 @@ class MetricsEngine:
                 return 0.0
             return self._round_rate(float(repeat_contact_count) / float(total_interactions) * 100.0)
 
-        short_abandon_threshold = await self._tenant_short_abandon_seconds(tenant_id)
-        short_abandon_cond = and_(
-            Interaction.abandoned.is_(True),
-            Interaction.queue_time_seconds.isnot(None),
-            Interaction.queue_time_seconds <= short_abandon_threshold,
-        )
-        true_abandon_cond = and_(
-            Interaction.abandoned.is_(True),
-            Interaction.queue_time_seconds.isnot(None),
-            Interaction.queue_time_seconds > short_abandon_threshold,
-        )
-
-        if metric_name == "short_abandoned_count":
-            stmt = select(func.count(literal(1))).where(*preds, short_abandon_cond)
+        if metric_name in ("abandon_rate", "true_abandon_rate", "short_abandoned_count", "true_abandoned_count", "max_abandon_wait"):
+            # One Abandon Rate definition (app.metrics.definitions): counted abandons
+            # / (inbound offered - short abandons); each queue's threshold, else the tenant's.
+            threshold = short_abandon_threshold(await self._tenant_short_abandon_seconds(tenant_id))
+            sums = abandon_sums(threshold)
+            stmt = (
+                select(
+                    sums["counted"], sums["offered"], sums["short"],
+                    func.max(case((counted_abandon_condition(threshold), Interaction.queue_time_seconds), else_=None)),
+                )
+                .select_from(Interaction)
+                .outerjoin(Queue, self._queue_join_condition())
+                .where(*preds)
+            )
             stmt = await self._apply_bu(stmt, user, Interaction)
-            return float(await self._scalar(stmt))
-
-        if metric_name == "true_abandoned_count":
-            stmt = select(func.count(literal(1))).where(*preds, true_abandon_cond)
-            stmt = await self._apply_bu(stmt, user, Interaction)
-            return float(await self._scalar(stmt))
-
-        if metric_name == "true_abandon_rate":
-            short_stmt = select(func.count(literal(1))).where(*preds, short_abandon_cond)
-            true_stmt = select(func.count(literal(1))).where(*preds, true_abandon_cond)
-            short_stmt = await self._apply_bu(short_stmt, user, Interaction)
-            true_stmt = await self._apply_bu(true_stmt, user, Interaction)
-            short_count = int(await self._scalar(short_stmt))
-            true_count = int(await self._scalar(true_stmt))
-            denominator = max(total_interactions - short_count, 0)
-            if denominator == 0:
-                return 0.0
-            return self._round_rate(float(true_count) / float(denominator) * 100.0)
-
-        if metric_name == "max_abandon_wait":
-            stmt = select(func.max(Interaction.queue_time_seconds)).where(*preds, true_abandon_cond)
-            stmt = await self._apply_bu(stmt, user, Interaction)
-            value = await self._scalar_one_or_none(stmt)
-            return float(value or 0.0)
+            counted, offered, short, max_wait = (await self.session.execute(stmt)).one()
+            if metric_name == "short_abandoned_count":
+                return float(short or 0)
+            if metric_name == "true_abandoned_count":
+                return float(counted or 0)
+            if metric_name == "max_abandon_wait":
+                return float(max_wait or 0.0)
+            value = abandon_rate_value(float(counted or 0), float(offered or 0), float(short or 0))
+            return 0.0 if value is None else self._round_rate(value)
 
         if metric_name == "unique_agent_count":
             stmt = select(func.count(func.distinct(Interaction.agent_id))).where(*preds, Interaction.agent_id.isnot(None))
@@ -770,54 +788,35 @@ class MetricsEngine:
         queue_join = self._queue_join_condition()
 
         if metric_name in ("sla_met_count", "sla_breached_count", "service_level", "sla_compliance", "sla_trend"):
-            # SLA metrics use queue_time_seconds vs per-queue sla_target_seconds; consider answered interactions only.
-            sla_scope = [*preds, Interaction.answered_at.is_not(None), Interaction.queue_time_seconds.is_not(None)]
+            # One population for every SL figure: inbound contacts queued on a synced Queue row,
+            # measured against that queue's target (app.metrics.service_level).
+            sl_cond = sl_conditions(Queue.sla_target_seconds, Queue.short_abandon_seconds)
 
-        if metric_name == "sla_met_count":
-            stmt = (
-                select(func.count(literal(1)))
-                .select_from(Interaction)
-                .join(Queue, queue_join)
-                .where(*sla_scope, Interaction.queue_time_seconds <= Queue.sla_target_seconds)
+        if metric_name in ("sla_met_count", "sla_breached_count"):
+            cond = sl_cond["met"] if metric_name == "sla_met_count" else and_(
+                sl_cond["answered"], Interaction.queue_time_seconds > Queue.sla_target_seconds
             )
-            stmt = await self._apply_bu_multi(stmt, user, [Queue, Interaction])
-            met = await self._scalar(stmt)
-            return float(met)
-
-        if metric_name == "sla_breached_count":
-            stmt = (
-                select(func.count(literal(1)))
-                .select_from(Interaction)
-                .join(Queue, queue_join)
-                .where(*sla_scope, Interaction.queue_time_seconds > Queue.sla_target_seconds)
-            )
-            stmt = await self._apply_bu_multi(stmt, user, [Queue, Interaction])
-            breached = await self._scalar(stmt)
-            return float(breached)
+            stmt = select(func.count(literal(1))).select_from(Interaction).join(Queue, queue_join).where(*preds, cond)
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            return float(await self._scalar(stmt))
 
         if metric_name == "service_level" or metric_name == "sla_compliance":
-            if answered_count == 0:
-                return 0.0
+            method = await self._service_level_method(tenant_id, filters)
+            sums = sl_sums(Queue.sla_target_seconds, Queue.short_abandon_seconds)
             stmt = (
-                select(func.count(literal(1)))
+                select(sums["met"], sums["answered"], sums["offered"], sums["short"])
                 .select_from(Interaction)
                 .join(Queue, queue_join)
-                .where(*sla_scope, Interaction.queue_time_seconds <= Queue.sla_target_seconds)
+                .where(*preds)
             )
-            if user is not None:
-                # SLA touches queues too; filter queues by BU and interactions by agent-BU.
-                stmt = await self._bu.apply_bu_filter(stmt, user, Queue, self.session)
-                stmt = await self._bu.apply_bu_filter(stmt, user, Interaction, self.session)
-            met = await self._scalar(stmt)
-            return self._round_rate(float(met) / float(answered_count) * 100.0)
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            met, answered, offered, short = (await self.session.execute(stmt)).one()
+            value = sl_percent(method, float(met or 0), float(answered or 0), float(offered or 0), float(short or 0))
+            return 0.0 if value is None else self._round_rate(value)
 
         if metric_name == "throughput_per_hour":
-            # completed_count / hours_in_range
-            delta = filters.date_to - filters.date_from
-            hours = delta.total_seconds() / 3600.0
-            if hours <= 0:
-                return 0.0
-            return float(completed_count) / float(hours)
+            # completed_count / elapsed hours (range start to the earlier of range end and now)
+            return per_hour(completed_count, filters.date_from, filters.date_to)
 
         # Agent metrics
         if metric_name == "agent_occupancy" or metric_name == "contacts_per_hour":
@@ -876,7 +875,7 @@ class MetricsEngine:
         if metric_name == "escalation_rate":
             if completed_count == 0:
                 return 0.0
-            stmt = select(func.count(literal(1))).where(*completed_preds, Interaction.transfer_count > 1)
+            stmt = select(func.count(literal(1))).where(*completed_preds, escalated_condition())
             stmt = await self._apply_bu(stmt, user, Interaction)
             escalations = await self._scalar(stmt)
             return self._round_rate(float(escalations) / float(completed_count) * 100.0)
@@ -1038,62 +1037,44 @@ class MetricsEngine:
                 return {"interval": interval, "buckets": [{"key": str(k), "value": float(v or 0.0)} for k, v in rows]}
 
             if metric_name == "abandon_rate_trend":
-                total_b_stmt = select(bucket.label("bucket"), func.count(literal(1)).label("total")).where(*preds).group_by(bucket)
-                abandoned_b_stmt = select(bucket.label("bucket"), func.count(literal(1)).label("abandoned")).where(*preds, Interaction.abandoned.is_(True)).group_by(bucket)
-                total_b_stmt = await self._apply_bu(total_b_stmt, user, Interaction)
-                abandoned_b_stmt = await self._apply_bu(abandoned_b_stmt, user, Interaction)
-                total_b = total_b_stmt.subquery()
-                abandoned_b = abandoned_b_stmt.subquery()
-                join_stmt = select(total_b.c.bucket, (cast(abandoned_b.c.abandoned, Float) / cast(total_b.c.total, Float) * 100.0).label("value")).select_from(total_b.outerjoin(abandoned_b, abandoned_b.c.bucket == total_b.c.bucket)).order_by(total_b.c.bucket)
-                rows = (await self.session.execute(join_stmt)).all()
-                return {"interval": interval, "buckets": [{"key": str(k), "value": self._round_rate(float(v or 0.0))} for k, v in rows]}
+                threshold = short_abandon_threshold(await self._tenant_short_abandon_seconds(tenant_id))
+                stmt = (
+                    select(bucket.label("bucket"), abandon_rate_expr(abandon_sums(threshold)).label("value"))
+                    .select_from(Interaction)
+                    .outerjoin(Queue, self._queue_join_condition())
+                    .where(*preds, inbound_offered_condition())
+                    .group_by(bucket)
+                    .order_by(bucket)
+                )
+                stmt = await self._apply_bu(stmt, user, Interaction)
+                rows = (await self.session.execute(stmt)).all()
+                return {
+                    "interval": interval,
+                    "buckets": [{"key": str(k), "value": self._round_rate(float(v))} for k, v in rows if v is not None],
+                }
 
             if metric_name == "sla_trend":
-                if answered_count == 0:
-                    # Still return buckets; empty.
-                    return {"interval": interval, "buckets": []}
-                answered_scope = [*preds, Interaction.answered_at.is_not(None), Interaction.queue_time_seconds.is_not(None)]
-                sla_met_bucket = (
-                    select(
-                        bucket.label("bucket"),
-                        func.count(literal(1)).label("met"),
-                        func.count(literal(1)).label("answered"),
-                    )
+                method = await self._service_level_method(tenant_id, filters)
+                sums = sl_sums(Queue.sla_target_seconds, Queue.short_abandon_seconds)
+                stmt = (
+                    select(bucket.label("bucket"), sl_percent_expr(method, sums).label("value"))
                     .select_from(Interaction)
                     .join(Queue, self._queue_join_condition())
-                    .where(*answered_scope)
+                    .where(*preds, sl_conditions(Queue.sla_target_seconds, Queue.short_abandon_seconds)["offered"])
                     .group_by(bucket)
-                    .subquery()
+                    .order_by(bucket)
                 )
-                # Count met separately because CASE depends on SLA target.
-                met_stmt = (
-                    select(bucket.label("bucket"), func.count(literal(1)).label("met"))
-                    .select_from(Interaction)
-                    .join(Queue, self._queue_join_condition())
-                    .where(*answered_scope, Interaction.queue_time_seconds <= Queue.sla_target_seconds)
-                    .group_by(bucket)
-                )
-                met_stmt = await self._apply_bu_multi(met_stmt, user, [Queue, Interaction])
-                met_stmt = met_stmt.subquery()
-                answered_stmt = (
-                    select(bucket.label("bucket"), func.count(literal(1)).label("answered"))
-                    .select_from(Interaction)
-                    .join(Queue, self._queue_join_condition())
-                    .where(*answered_scope)
-                    .group_by(bucket)
-                )
-                answered_stmt = await self._apply_bu_multi(answered_stmt, user, [Queue, Interaction])
-                answered_stmt = answered_stmt.subquery()
-                join_stmt = (
-                    select(
-                        answered_stmt.c.bucket,
-                        (cast(met_stmt.c.met, Float) / cast(answered_stmt.c.answered, Float) * 100.0).label("value"),
-                    )
-                    .select_from(answered_stmt.outerjoin(met_stmt, met_stmt.c.bucket == answered_stmt.c.bucket))
-                    .order_by(answered_stmt.c.bucket)
-                )
-                rows = (await self.session.execute(join_stmt)).all()
-                return {"interval": interval, "buckets": [{"key": str(k), "value": self._round_rate(float(v or 0.0))} for k, v in rows]}
+                stmt = await self._apply_bu(stmt, user, Interaction)
+                rows = (await self.session.execute(stmt)).all()
+                return {
+                    "interval": interval,
+                    "method": method,
+                    "buckets": [
+                        {"key": str(k), "value": self._round_rate(float(v))}
+                        for k, v in rows
+                        if v is not None
+                    ],
+                }
 
             if metric_name == "fcr_trend":
                 total_b_stmt = select(bucket.label("bucket"), func.count(literal(1)).label("total")).where(*completed_preds).group_by(bucket)
@@ -1320,28 +1301,17 @@ class MetricsEngine:
                     matrix[int(dow)][int(hour)] = float(value or 0.0)
                 return {"day_of_week": list(range(7)), "hour_of_day": list(range(24)), "values": matrix}
 
-            # abandon_heatmap
-            total_sub = (
-                select(dow_col.label("dow"), hour_col.label("hour"), func.count(literal(1)).label("total"))
-                .where(*preds)
+            # abandon_heatmap: Abandon Rate per local day-of-week and hour cell.
+            threshold = short_abandon_threshold(await self._tenant_short_abandon_seconds(tenant_id))
+            stmt = (
+                select(dow_col.label("dow"), hour_col.label("hour"), abandon_rate_expr(abandon_sums(threshold)).label("value"))
+                .select_from(Interaction)
+                .outerjoin(Queue, self._queue_join_condition())
+                .where(*preds, inbound_offered_condition())
                 .group_by(dow_col, hour_col)
             )
-            total_sub = (await self._apply_bu(total_sub, user, Interaction)).subquery()
-            abandoned_sub = (
-                select(dow_col.label("dow"), hour_col.label("hour"), func.count(literal(1)).label("abandoned"))
-                .where(*preds, Interaction.abandoned.is_(True))
-                .group_by(dow_col, hour_col)
-            )
-            abandoned_sub = (await self._apply_bu(abandoned_sub, user, Interaction)).subquery()
-            join_stmt = (
-                select(
-                    total_sub.c.dow,
-                    total_sub.c.hour,
-                    (cast(abandoned_sub.c.abandoned, Float) / cast(total_sub.c.total, Float) * 100.0).label("value"),
-                )
-                .select_from(total_sub.outerjoin(abandoned_sub, (abandoned_sub.c.dow == total_sub.c.dow) & (abandoned_sub.c.hour == total_sub.c.hour)))
-            )
-            rows = (await self.session.execute(join_stmt)).all()
+            stmt = await self._apply_bu(stmt, user, Interaction)
+            rows = (await self.session.execute(stmt)).all()
             matrix = [[0.0 for _ in range(24)] for _ in range(7)]
             for dow, hour, value in rows:
                 matrix[int(dow)][int(hour)] = self._round_rate(float(value or 0.0))

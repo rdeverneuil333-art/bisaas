@@ -11,6 +11,18 @@ from sqlalchemy import Integer, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Interaction, Queue, SavedReport, User as UserModel
+from app.metrics.definitions import (
+    OUTCOME_COUNT_METRICS,
+    OUTCOME_RATE_METRICS,
+    counted_abandon_condition,
+    dial_condition,
+    dial_outcome_condition,
+    escalated_condition,
+    live_contact_condition,
+    short_abandon_condition,
+    short_abandon_threshold,
+)
+from app.metrics.service_level import sl_conditions
 from app.metrics.catalog import METRIC_BY_ID
 from app.services.tenant_time import LocalTime, tenant_zone_name, zone
 from app.services.bu_access_service import BUAccessService
@@ -120,7 +132,7 @@ async def _tenant_short_abandon_seconds(session: AsyncSession, tenant_id: uuid.U
     return int(settings.get("short_abandon_seconds") or 10)
 
 
-def _metric_predicate(metric_id: str, short_abandon_seconds: int, needs_queue: bool) -> Any:
+def _metric_predicate(metric_id: str, short_abandon_seconds: Any, needs_queue: bool) -> Any:
     if metric_id in {"total_interactions", "calls_offered"}:
         return True
     if metric_id == "inbound_count":
@@ -129,8 +141,11 @@ def _metric_predicate(metric_id: str, short_abandon_seconds: int, needs_queue: b
         return Interaction.direction == "outbound"
     if metric_id == "completed_count":
         return COMPLETED_PREDICATE
-    if metric_id in {"abandoned_count", "abandon_rate"}:
-        return Interaction.abandoned.is_(True)
+    if metric_id == "abandoned_count":
+        return and_(Interaction.direction == "inbound", Interaction.abandoned.is_(True))
+    if metric_id in {"abandon_rate", "true_abandoned_count", "true_abandon_rate", "max_abandon_wait"}:
+        # The calls Abandon Rate counts: inbound abandons longer than the short threshold.
+        return counted_abandon_condition(short_abandon_seconds)
     if metric_id == "transfer_count":
         return Interaction.transferred.is_(True)
     if metric_id == "transfer_rate":
@@ -141,7 +156,9 @@ def _metric_predicate(metric_id: str, short_abandon_seconds: int, needs_queue: b
         return Interaction.voicemail.is_(True)
     if metric_id in {"repeat_contact_count", "repeat_contact_rate"}:
         return Interaction.repeat_contact.is_(True)
-    if metric_id in {"calls_answered", "answer_rate", "contacts_reached", "contact_rate"}:
+    if metric_id in {"contacts_reached", "contact_rate"}:
+        return live_contact_condition()
+    if metric_id in {"calls_answered", "answer_rate"}:
         return ANSWERED_PREDICATE
     if metric_id == "unanswered_count":
         return and_(Interaction.direction == "inbound", Interaction.answered_at.is_(None))
@@ -158,7 +175,7 @@ def _metric_predicate(metric_id: str, short_abandon_seconds: int, needs_queue: b
     if metric_id == "fcr_rate":
         return Interaction.fcr.is_(True)
     if metric_id == "escalation_rate":
-        return Interaction.transfer_count > 1
+        return escalated_condition()
     if metric_id in {"csat_avg", "agent_csat_avg", "csat_response_count", "survey_response_rate"}:
         return Interaction.csat_score.isnot(None)
     if metric_id in {"nps_avg", "nps_response_count"}:
@@ -180,43 +197,30 @@ def _metric_predicate(metric_id: str, short_abandon_seconds: int, needs_queue: b
     if metric_id == "sms_count":
         return Interaction.channel == "sms"
     if metric_id == "total_dials":
-        return Interaction.direction == "outbound"
+        return dial_condition()
     if metric_id == "right_party_contacts":
-        return and_(Interaction.direction == "outbound", Interaction.right_party_contact.is_(True))
+        return and_(dial_condition(), Interaction.right_party_contact.is_(True))
     if metric_id == "right_party_contact_rate":
-        return and_(Interaction.direction == "outbound", Interaction.right_party_contact.is_(True))
+        return and_(dial_condition(), Interaction.right_party_contact.is_(True))
     if metric_id == "outbound_voicemail_rate":
-        return and_(Interaction.direction == "outbound", Interaction.voicemail.is_(True))
-    if metric_id == "outbound_no_answer_rate":
-        return and_(Interaction.direction == "outbound", Interaction.abandoned.is_(True))
+        return and_(dial_condition(), Interaction.voicemail.is_(True))
+    if metric_id in OUTCOME_RATE_METRICS:
+        return dial_outcome_condition(OUTCOME_RATE_METRICS[metric_id])
+    if metric_id in OUTCOME_COUNT_METRICS:
+        return dial_outcome_condition(OUTCOME_COUNT_METRICS[metric_id])
     if metric_id in {"throughput_per_hour", "contacts_per_hour"}:
         return COMPLETED_PREDICATE
     if metric_id == "dials_per_hour":
-        return Interaction.direction == "outbound"
+        return dial_condition()
     if metric_id == "sla_met_count" and needs_queue:
-        return and_(
-            ANSWERED_PREDICATE,
-            Interaction.queue_time_seconds.isnot(None),
-            Interaction.queue_time_seconds <= Queue.sla_target_seconds,
-        )
+        return sl_conditions(Queue.sla_target_seconds, Queue.short_abandon_seconds)["met"]
     if metric_id == "sla_breached_count" and needs_queue:
         return and_(
-            ANSWERED_PREDICATE,
-            Interaction.queue_time_seconds.isnot(None),
+            sl_conditions(Queue.sla_target_seconds, Queue.short_abandon_seconds)["answered"],
             Interaction.queue_time_seconds > Queue.sla_target_seconds,
         )
     if metric_id == "short_abandoned_count":
-        return and_(
-            Interaction.abandoned.is_(True),
-            Interaction.queue_time_seconds.isnot(None),
-            Interaction.queue_time_seconds <= short_abandon_seconds,
-        )
-    if metric_id in {"true_abandoned_count", "true_abandon_rate", "max_abandon_wait"}:
-        return and_(
-            Interaction.abandoned.is_(True),
-            Interaction.queue_time_seconds.isnot(None),
-            Interaction.queue_time_seconds > short_abandon_seconds,
-        )
+        return short_abandon_condition(short_abandon_seconds)
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
         detail=f"Drill-down is not supported for metric '{metric_id}'.",
@@ -228,6 +232,12 @@ def _needs_queue_join(metric_id: str) -> bool:
     return bool(definition and definition.requires_queue_join) or metric_id in {
         "sla_met_count",
         "sla_breached_count",
+        # Abandon metrics use each queue's short-abandon threshold.
+        "abandon_rate",
+        "true_abandoned_count",
+        "true_abandon_rate",
+        "max_abandon_wait",
+        "short_abandoned_count",
     }
 
 
@@ -464,7 +474,7 @@ async def get_report_drilldown(
 
     row_context = _parse_row_context(row_json)
     date_from, date_to = _get_date_range_from_report(report)
-    short_abandon = await _tenant_short_abandon_seconds(session, tenant_id)
+    short_abandon = short_abandon_threshold(await _tenant_short_abandon_seconds(session, tenant_id))
     needs_queue = _needs_queue_join(metric_id)
 
     preds: List[Any] = []
@@ -474,7 +484,9 @@ async def get_report_drilldown(
 
     stmt = select(Interaction)
     if needs_queue:
-        stmt = stmt.select_from(Interaction).join(Queue, _queue_join())
+        # Outer join: SLA predicates require a queue target themselves; abandons on an
+        # unsynced queue fall back to the tenant threshold.
+        stmt = stmt.select_from(Interaction).outerjoin(Queue, _queue_join())
     stmt = _apply_report_filters(stmt, tenant_id, date_from, date_to, config)
     local = LocalTime(session.bind.dialect.name, await tenant_zone_name(session, tenant_id), date_from)
     stmt = _apply_row_dimension_filters(stmt, config, row_context, session, date_from, date_to, local)

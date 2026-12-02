@@ -15,6 +15,8 @@ from app.db.session import create_engine_from_settings, create_redis_from_settin
 from app.db.session import create_session_factory
 from app.db.models import Agent, Interaction, MetricsCache, Queue, Tenant
 from app.services.bu_access_service import BUAccessService, interaction_bu_condition
+from app.metrics.definitions import dialled_condition, live_contact_condition
+from app.metrics.service_level import sl_all_methods, sl_sums, tenant_default_method
 from app.services.metrics_engine import MetricFilters, MetricsEngine
 from app.services.realtime_service import RealtimeService
 
@@ -463,7 +465,6 @@ async def _build_live_snapshot(
     total_today = await metrics_engine.compute("total_interactions", tenant_id, filters, user=user)
     abandon_rate_today = await metrics_engine.compute("abandon_rate", tenant_id, filters, user=user)
     avg_handle_time_today = await metrics_engine.compute("avg_handle_time", tenant_id, filters, user=user)
-    sla_today = await metrics_engine.compute("service_level", tenant_id, filters, user=user)
 
     active_stmt = (
         select(func.count())
@@ -481,6 +482,8 @@ async def _build_live_snapshot(
     short_abandon_threshold = int(rt_settings["short_abandon_threshold"])
     realtime_sla_seconds = int(rt_settings["realtime_sla_seconds"])
     realtime_sla_percent = float(rt_settings["realtime_sla_percent"])
+    _sl_tenant = await session.get(Tenant, tenant_id)
+    sl_method = tenant_default_method((_sl_tenant.settings or {}) if _sl_tenant else {})
 
     queue_join = _queue_join()
 
@@ -517,29 +520,13 @@ async def _build_live_snapshot(
                 )
             ).label("waiting"),
             longest_wait_expr,
-            (
-                func.sum(
-                    case(
-                        (
-                            and_(
-                                Interaction.direction == "inbound",
-                                Interaction.answered_at.isnot(None),
-                                Interaction.queue_time_seconds.isnot(None),
-                                Interaction.queue_time_seconds <= _effective_sla_seconds(realtime_sla_seconds),
-                            ),
-                            1,
-                        ),
-                        else_=0,
-                    )
-                )
-                * 100.0
-                / func.nullif(
-                    func.sum(
-                        case((and_(Interaction.direction == "inbound", Interaction.answered_at.isnot(None)), 1), else_=0)
-                    ),
-                    0,
-                )
-            ).label("sla_pct"),
+            *[
+                v.label(f"sl_{k}")
+                for k, v in sl_sums(
+                    _effective_sla_seconds(realtime_sla_seconds),
+                    _effective_short_abandon_seconds(short_abandon_threshold),
+                ).items()
+            ],
             # Agents currently connected to a contact from this queue, not every agent seen today.
             func.count(func.distinct(case((_on_call_sql(), Interaction.agent_id), else_=None))).label("agents_on_call"),
         )
@@ -558,13 +545,20 @@ async def _build_live_snapshot(
     for q in queue_rows:
         if q["queue_id"] is None:
             continue
+        q_sl = {
+            m: (0.0 if v is None else min(round(v, 1), 100.0))
+            for m, v in sl_all_methods(
+                float(q["sl_met"] or 0), float(q["sl_answered"] or 0), float(q["sl_offered"] or 0), float(q["sl_short"] or 0)
+            ).items()
+        }
         queues.append(
             {
                 "queue_id": str(q["queue_id"]),
                 "queue_name": q["queue_name"] or str(q["queue_id"]),
                 "waiting": int(q["waiting"] or 0),
                 "longest_wait": int(q["longest_wait"] or 0),
-                "sla_pct": round(float(q["sla_pct"] or 0), 1),
+                "sla_pct": q_sl[sl_method],
+                **{f"sla_pct__{m}": v for m, v in q_sl.items()},
                 "sla_target_seconds": int(q["sla_target_seconds"] or realtime_sla_seconds),
                 "sla_target_percent": float(q["sla_target_percent"] or realtime_sla_percent),
                 "short_abandon_seconds": int(q["short_abandon_seconds"] or short_abandon_threshold),
@@ -647,6 +641,10 @@ async def _build_live_snapshot(
             ).label("avg_speed_of_answer"),
             func.max(case((true_abandon_cond, Interaction.queue_time_seconds), else_=None)).label("max_abandon_wait"),
             func.sum(case((sla_answered_cond, 1), else_=0)).label("sla_calls_answered"),
+            # Service Level components. Live: per-queue target, else the tenant live target.
+            *[v.label(f"live_{k}") for k, v in sl_sums(sla_sec, short_abandon_sec).items()],
+            # SLA Today: per-queue target only (contacts on a synced queue), as in reports.
+            *[v.label(f"hist_{k}") for k, v in sl_sums(Queue.sla_target_seconds, Queue.short_abandon_seconds).items()],
         )
         .select_from(Interaction)
         .outerjoin(Queue, queue_join)
@@ -660,10 +658,18 @@ async def _build_live_snapshot(
     true_abandoned = int(agg["true_abandoned"] or 0)
     sla_calls_answered = int(agg["sla_calls_answered"] or 0)
 
-    sla_denominator = calls_offered - short_abandoned
-    service_level_realtime = _realtime_service_level_percent(
-        sla_calls_answered, calls_offered, short_abandoned
-    )
+
+    def _sl_family(prefix: str) -> dict[str, float]:
+        parts = {k: float(agg[f"{prefix}_{k}"] or 0) for k in ("met", "answered", "offered", "short")}
+        out: dict[str, float] = {}
+        for method, value in sl_all_methods(parts["met"], parts["answered"], parts["offered"], parts["short"]).items():
+            out[method] = 0.0 if value is None else min(round(value, 1), 100.0)
+        return out
+
+    live_sl = _sl_family("live")
+    hist_sl = _sl_family("hist")
+    service_level_realtime = live_sl[sl_method]
+    sla_today = hist_sl[sl_method]
 
     true_abandon_denominator = calls_offered - short_abandoned
     if true_abandon_denominator > 0:
@@ -724,6 +730,10 @@ async def _build_live_snapshot(
             "max_abandon_wait": max_abandon_wait,
             "service_level_realtime": float(service_level_realtime),
             "sla_calls_answered": float(sla_calls_answered),
+            # Every Service Level calculation, so each view can show the one its user selected.
+            "service_level_method": sl_method,
+            **{f"service_level_realtime__{m}": v for m, v in live_sl.items()},
+            **{f"sla_today__{m}": v for m, v in hist_sl.items()},
             "agents_occupied_approx": float(agents_occupied_approx),
             "agents_in_acw_approx": float(agents_in_acw_approx),
             "realtime_sla_seconds": realtime_sla_seconds,

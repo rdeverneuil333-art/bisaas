@@ -61,6 +61,8 @@ export type QueueLiveStatus = {
   sla_target_percent?: number;
   short_abandon_seconds?: number;
   agents_on_call: number;
+  /** sla_pct__<method>: the queue's Service Level for each calculation. */
+  [key: `sla_pct__${string}`]: number | undefined;
 };
 
 export type ConnectionStatus = "connected" | "reconnecting" | "offline";
