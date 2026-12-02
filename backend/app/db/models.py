@@ -148,6 +148,16 @@ class Interaction(Base):
     is_outbound_campaign: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     dial_attempt_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     right_party_contact: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    # Amazon Connect contact chain and outcome (migration 0012). A transfer, queue transfer or
+    # callback contact continues an earlier contact (is_transfer_leg); handed_off = the contact
+    # continued in a next contact, so it ended without being abandoned.
+    initiation_method: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    initial_contact_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    previous_contact_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    is_transfer_leg: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    handed_off: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    disconnect_reason: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    source_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     fcr: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     repeat_contact: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     raw_payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
