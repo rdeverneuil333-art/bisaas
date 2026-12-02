@@ -43,6 +43,7 @@ function useCampaignDashboard(campaignId: string | null) {
           agent_id: string;
           agent_name: string;
           total_dials: number;
+          contacts_reached: number;
           contact_rate: number;
           right_party_contacts: number;
           conversion_rate: number | null;
@@ -88,13 +89,11 @@ export default function CampaignDiallerPage() {
   const targetSize = selectedCampaign?.target_list_size ?? 0;
   const penetration = targetSize > 0 ? (contactsReached / targetSize) * 100 : 0;
   const dialsPerHour = Number(metrics.dials_per_hour ?? 0);
-  const remaining = Math.max(targetSize - contactsReached, 0);
-  const daysRemaining =
-    dialsPerHour > 0 ? Math.ceil(remaining / dialsPerHour / 8) : null;
-
-  const teamAvgContact =
-    (campaignData?.agents ?? []).reduce((s, a) => s + a.contact_rate, 0) /
-    Math.max(campaignData?.agents?.length ?? 1, 1);
+  // Team contact rate weighted by dials: total contacts reached / total dials.
+  const agentRows = campaignData?.agents ?? [];
+  const teamDials = agentRows.reduce((s, a) => s + Number(a.total_dials ?? 0), 0);
+  const teamContacts = agentRows.reduce((s, a) => s + Number(a.contacts_reached ?? 0), 0);
+  const teamAvgContact = teamDials > 0 ? (teamContacts / teamDials) * 100 : 0;
 
   const headerExtra =
     campaigns.length > 1 ? (
@@ -210,9 +209,6 @@ export default function CampaignDiallerPage() {
             <p className="text-xs text-slate-500">
               Started {selectedCampaign?.start_date ?? "—"} | Ends {selectedCampaign?.end_date ?? "—"}
             </p>
-            {daysRemaining != null && (
-              <p className="mt-2 text-xs text-sky-400">At current pace: {daysRemaining} days remaining</p>
-            )}
           </div>
         </section>
 
@@ -230,9 +226,10 @@ export default function CampaignDiallerPage() {
             </thead>
             <tbody>
               {(campaignData?.agents ?? []).map((agent) => {
+                // Same definition as the backend Right Party Contact Rate: RPC / contacts reached.
                 const rpcRate =
-                  agent.total_dials > 0
-                    ? (agent.right_party_contacts / agent.total_dials) * 100
+                  agent.contacts_reached > 0
+                    ? (agent.right_party_contacts / agent.contacts_reached) * 100
                     : 0;
                 const aboveAvg = agent.contact_rate > teamAvgContact;
                 const lowContact = agent.contact_rate < 30;

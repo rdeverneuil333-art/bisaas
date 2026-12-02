@@ -1093,7 +1093,8 @@ def _append_comparison_columns(
             cur_f = float(cur_val)
             prev_f = float(prev_val)
             if prev_f == 0:
-                merged[f"{metric_name}_change_pct"] = None if cur_f == 0 else 100.0
+                # A change from zero has no defined percentage; showing +100% would be wrong.
+                merged[f"{metric_name}_change_pct"] = None
             else:
                 merged[f"{metric_name}_change_pct"] = round((cur_f - prev_f) / prev_f * 100.0, 2)
         except (TypeError, ValueError):
